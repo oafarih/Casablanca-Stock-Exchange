@@ -48,19 +48,31 @@ class ExtractTables:
                     for table in page_tables:
                         df = pd.DataFrame(table[1:], columns=table[0])
                         if len(df) > 1:
+                            df = df.dropna(axis=1, how='all')
                             dfs.append(df)
                     tables[i] = dfs
         return tables, n_pages
+
+    def check_columns(self, df: pd.DataFrame, column_name: str) -> pd.DataFrame:
+        if df.columns[0] != column_name:
+            df.columns = df[df.iloc[:,0] == column_name].values[0]
+            df = df.iloc[df[df[column_name] == column_name].index[0]+1:]
+            df = df.reset_index(drop=True)
+        return df
     
     def process_masi_prices(self, table: pd.DataFrame) -> pd.DataFrame:
-        df = table.loc[:, ['Date', 'Valeur']].copy()
+        df = table.copy()
+        df = self.check_columns(df, 'Date')
+        df = df.loc[:, ['Date', 'Valeur']]
         df['Date'] = pd.to_datetime(df['Date'], dayfirst=True)
         df['Valeur'] = df['Valeur'].str.replace(' ', '').str.replace(',', '.').astype(float)
         df = df.rename(columns={'Valeur': 'Price_Close'})
         return df
     
     def process_masi20_prices(self, table: pd.DataFrame) -> pd.DataFrame:
-        df = table.loc[:, ['Date', 'Valeur']].copy()
+        df = table.copy()
+        df = self.check_columns(df, 'Date')
+        df = df.loc[:, ['Date', 'Valeur']]
         df['Date'] = pd.to_datetime(df['Date'], dayfirst=True)
         df['Valeur'] = df['Valeur'].str.replace(' ', '').str.replace(',', '.').astype(float)
         df = df.rename(columns={'Valeur': 'Price_Close'})
@@ -68,6 +80,7 @@ class ExtractTables:
     
     def process_index_prices(self, table: pd.DataFrame) -> pd.DataFrame:
         df = table.copy()
+        df = self.check_columns(df, 'Année')
         months_mapping = {
             'janvier': '01', 'février': '02', 'mars': '03',
             'avril': '04', 'mai': '05', 'juin': '06',
@@ -88,10 +101,12 @@ class ExtractTables:
         df = df.apply(lambda x: x.str.replace(' ', '').str.replace(',', '.').replace('', np.nan).astype(float))
         df.columns = [col.upper() for col in df.columns]
         df['Date'] = timestamps
+        df = df.melt(id_vars=['Date'], var_name='Index_Name', value_name='Price_Close')
         return df
     
     def process_index_hlc(self, table: pd.DataFrame) -> pd.DataFrame:
         df = table.copy()
+        df = self.check_columns(df, 'Indice')
         df = df.drop(columns=['Performanc\ne annuelle'])
         df.columns = [
             'Index_Name',
@@ -105,12 +120,19 @@ class ExtractTables:
 
         for col in df.columns:
             if col != 'Index_Name':
-                df[col] = df[col].str.replace(' ', '').str.replace(',', '.').astype(float)
+                df[col] = (
+                    df[col]
+                    .str.replace(' ', '')
+                    .str.replace(',', '.')
+                    .replace('', np.nan)
+                    .astype(float)
+                )
         df['Index_Name'] = df['Index_Name'].str.upper()
         return df
         
     def process_sector_volume(self, table: pd.DataFrame) -> pd.DataFrame:
         df = table.copy()
+        df = self.check_columns(df, 'Secteur')
         df.columns = [
             f"{str(col).strip()} {str(ext).strip()}".strip()
             for col, ext in zip(df.columns.to_series().ffill(), df.iloc[0])
@@ -133,7 +155,12 @@ class ExtractTables:
         return df
 
     def process_assets_volume(self, tables: List[pd.DataFrame]) -> pd.DataFrame:
-        dfs = [table.dropna(subset=['Secteur / Instrument']).dropna(axis=1, how='all') for table in tables]
+        dfs = [
+            self.check_columns(
+                table, 'Secteur / Instrument'
+            ).dropna(subset=['Secteur / Instrument']).dropna(axis=1, how='all')
+            for table in tables
+        ]
         df = pd.concat(dfs).drop_duplicates(ignore_index=True)
 
         sector_col = []
@@ -174,7 +201,7 @@ class ExtractTables:
         dfs = []
         for t in tables:
             table = t.copy()
-            table.dropna(subset=['Classe / Instrument']).dropna(axis=1, how='all')
+            table = self.check_columns(table, 'Classe / Instrument')
             
             sector_col = []
             instrument_col = []
@@ -229,6 +256,7 @@ class ExtractTables:
         dfs = []
         for t in tables:
             table = t.copy()
+            table = self.check_columns(table, 'Classe / Instrument')
             table.columns = [
                 f"{str(col).strip()} {str(ext).strip()}".strip()
                 for col, ext in zip(table.columns.to_series().ffill(), table.iloc[0].fillna(''))
@@ -256,8 +284,13 @@ class ExtractTables:
     
     def process_assets_institutional_mkt(self, table: pd.DataFrame) -> pd.DataFrame:
         df = table.copy()
-        df.columns = df.iloc[0].to_list()
+        df = self.check_columns(df, 'Classe / Instrument').dropna(axis=1, how='all')
         df = df[df['Classe / Instrument'].isin(ASSETS)]
+
+        cols_to_convert = [col for col in df.columns if col not in ['Classe / Instrument']]
+        for col in cols_to_convert:
+            df[col] = df[col].str.replace(' ', '').str.replace(',', '.').astype(float)
+        
         df.columns = [
             'Asset',
             'Transactions_Shares',
@@ -312,7 +345,7 @@ class ExtractTables:
             df.to_csv(output_dir / filename, index=False)
 
 if __name__ == '__main__':
-    years = ['2025']
+    years = ['2023', '2024', '2025']
     months = [
         '01', '02', '03', '04', '05', '06',
         '07', '08', '09', '10', '11', '12'

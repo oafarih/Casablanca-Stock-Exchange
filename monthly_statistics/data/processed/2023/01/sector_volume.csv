@@ -1,0 +1,24 @@
+Sector,Number_of_Assets,Central_Market_MAD,Central_Market_Shares,Institutional_Market_MAD,Institutional_Market_Shares,Market_Capitalization
+Agroalimentaire et Production,6.0,88367784.0,483647.0,116623650.9,649983.0,28521954867.5
+Assurances,5.0,18418173.0,72617.0,0.0,0.0,24503466150.5
+Banques,6.0,500421251.0,1709825.0,109669960.0,325300.0,176949782327.9
+Bâtiment et Matériaux de Construction,8.0,169537139.0,265945.0,0.0,0.0,59534844505.36
+Boissons,2.0,5996750.0,2831.0,0.0,0.0,9054891868.0
+Chimie,2.0,14513005.0,27636.0,0.0,0.0,1510093750.0
+Distributeurs,7.0,58894630.0,95357.0,0.0,0.0,18546235293.9
+Electricité,1.0,11626134.0,11987.0,0.0,0.0,22385526358.0
+Industrie Pharmaceutique,2.0,6293355.0,4930.0,0.0,0.0,10026000000.0
+Ingénieries et Biens d'Equipement Industriels,2.0,57805.0,1502.0,0.0,0.0,117368659.1
+Loisirs et Hôtels,1.0,2116459.0,18835.0,0.0,0.0,1618945011.0
+"Matériels, Logiciels et Services Informatiques",8.0,46598293.0,45278.0,0.0,0.0,7380727765.14
+Mines,4.0,42537825.0,24401.0,0.0,0.0,29498106244.0
+Participation et promotion immobilières,3.0,46605041.0,2684137.0,0.0,0.0,3970963330.46
+Pétrole et Gaz,3.0,45067470.0,17495.0,0.0,0.0,26878264687.0
+Santé,1.0,70178210.0,243115.0,0.0,0.0,3725267647.0
+Services de transport,1.0,137327648.0,702831.0,0.0,0.0,15038758440.0
+Sociétés de financement et Autres Activités Financières,5.0,18711825.0,27252.0,0.0,0.0,5427473366.0
+Sociétés de placement immobilier,3.0,31230471.0,145803.0,0.0,0.0,5602455744.0
+Sociétés de Portefeuilles / Holdings,2.0,925066.0,40543.0,0.0,0.0,2148497618.0
+Sylviculture et Papier,1.0,446364.0,17185.0,0.0,0.0,118160428.1
+Télécommunications,1.0,273119757.0,2823779.0,0.0,0.0,85228293213.0
+Transport,2.0,213654.0,700.0,0.0,0.0,820735350.0
