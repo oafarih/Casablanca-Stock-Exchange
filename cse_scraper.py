@@ -1,323 +1,243 @@
 import os
-import time
 import requests
 import urllib3
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait, Select
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import StaleElementReferenceException
-from webdriver_manager.chrome import ChromeDriverManager
-from datetime import datetime
+from datetime import date, timedelta
+from dateutil.relativedelta import relativedelta
+import time
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-PAGE_URL = "https://www.casablanca-bourse.com/fr/editions-statistiques"
-DELAY = 2.0
-DEBUG = False
-FILTERS = {
-    "daily_stats": "Bulletin de la cote",
-    "monthly_stats": "Rapport des statistiques mensuelles",
-}
+# ─── CONFIG ────────────────────────────────────────────────────────────────────
 DOWNLOAD_DIRS = {
-    "daily_stats": "daily_statistics/data/raw",
-    "monthly_stats":  "monthly_statistics/data/raw",
+    "daily_stats":   "daily_statistics/data/raw",
+    "monthly_stats": "monthly_statistics/data/raw",
 }
 
-def sanitize_filename(name):
-    return "".join(c for c in name if c not in r'\/:*?"<>|').strip()
+# Historical start points
+DAILY_HISTORY_START   = date(2023, 1, 1)   # adjust as needed
+MONTHLY_HISTORY_START = date(2023, 1, 1)   # adjust as needed
 
-def format_date(date_str):
-    """Convert dd/mm/yyyy -> yyyy-mm-dd. Returns original string if parsing fails."""
+DELAY = 0.3  # seconds between requests (be polite)
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36"
+    )
+}
+# ───────────────────────────────────────────────────────────────────────────────
+
+def download_file(url: str, filepath: str, session: requests.Session) -> bool:
+    if os.path.exists(filepath):
+        print(f"  ⏭  Already exists: {os.path.basename(filepath)}")
+        return True
     try:
-        return datetime.strptime(date_str, "%d/%m/%Y").strftime("%Y-%m-%d")
-    except ValueError:
-        return date_str
+        resp = session.get(url, headers=HEADERS, verify=False, timeout=30, stream=False)
+        
+        # Server returns JSON error body when file doesn't exist
+        content_type = resp.headers.get("Content-Type", "")
+        if "application/json" in content_type or resp.content.strip().startswith(b"{"):
+            return False  # file doesn't exist for this date
 
-def already_downloaded(filepath):
-    return os.path.exists(filepath)
-
-def download_pdf(url, filename, download_dir, session):
-    filepath = os.path.join(download_dir, filename)
-    if already_downloaded(filepath):
-        print(f"Already exists, skipping: {filename}")
-        return
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/120.0.0.0 Safari/537.36"
-        ),
-        "Referer": PAGE_URL,
-    }
-    try:
-        resp = session.get(url, headers=headers, verify=False, timeout=60, stream=True)
         resp.raise_for_status()
+
         with open(filepath, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
+            f.write(resp.content)
+
         size_kb = os.path.getsize(filepath) / 1024
-        print(f"{filename} ({size_kb:.0f} KB)")
+        print(f"  ✓  {os.path.basename(filepath)}  ({size_kb:.0f} KB)")
+        return True
+
+    except requests.HTTPError as e:
+        print(f"  ✗  HTTP error for {os.path.basename(filepath)}: {e}")
+        return False
     except Exception as e:
-        print(f"Failed {filename}: {e}")
+        print(f"  ✗  Failed {os.path.basename(filepath)}: {e}")
+        return False
 
-def setup_driver():
-    options = Options()
-    options.add_argument("--headless=new")
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--window-size=1920,1080")
-    options.add_argument(
-        "user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    )
-    return webdriver.Chrome(
-        service=Service(ChromeDriverManager().install()), options=options
-    )
 
-def debug_pagination(driver):
-    print("\n── DEBUG: Scanning pagination elements ──")
-    for sel in ["[class*='pagination']", "[class*='pager']", "[class*='page']", "nav", "ul li a"]:
-        els = driver.find_elements(By.CSS_SELECTOR, sel)
-        if els:
-            print(f"\n  Selector '{sel}' found {len(els)} element(s):")
-            for el in els[:10]:
-                print(f"    tag={el.tag_name} | text='{el.text.strip()[:40]}' "
-                      f"| class='{el.get_attribute('class')}' | href='{el.get_attribute('href')}'")
-    print("── END DEBUG ──\n")
+def daily_urls(d: date) -> list:
+    """Returns all known URL patterns to try for a given date."""
+    datestr = d.strftime('%Y%m%d')
+    return [
+        # Pattern 1 — standard (most reports)
+        f"https://media.casablanca-bourse.com/sites/default/files/"
+        f"es-auto-upload/fr/BCFR_{datestr}.pdf",
 
-def get_first_bulletin_date(driver):
-    """Grab the date text of the first bulletin - used to detect page change."""
-    try:
-        for sp in driver.find_elements(By.CSS_SELECTOR, "span, div, p"):
-            txt = sp.text.strip()
-            if len(txt) == 10 and txt.count("/") == 2:
-                return txt
-    except Exception:
-        pass
-    return None
+        # Pattern 2 — legacy path
+        f"https://media.casablanca-bourse.com/sites/default/files/"
+        f"BourseWeb/Edition_rapport_BI/Bulletin/FR/BCFR_{datestr}.pdf",
+    ]
 
-def wait_for_page_change(driver, old_date, timeout=15):
-    start = time.time()
-    while time.time() - start < timeout:
-        new_date = get_first_bulletin_date(driver)
-        if new_date and new_date != old_date:
-            return True
-        time.sleep(0.5)
-    return False
 
-def click_next_page(driver, current_page):
-    target = current_page + 1
-    print(f"-> Looking for page {target} button...")
-
-    # Strategy 1: element whose visible text is the target page number
-    for el in driver.find_elements(By.XPATH, f"//*[normalize-space(text())='{target}']"):
-        if el.tag_name in ("a", "button", "li", "span"):
-            try:
-                driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
-                time.sleep(0.3)
-                driver.execute_script("arguments[0].click();", el)
-                print(f"-> Clicked page {target} (text match)")
-                return True
-            except Exception as e:
-                print(f"Strategy 1 failed: {e}")
-
-    # Strategy 2: aria-label or data-page attribute
-    for el in driver.find_elements(
-        By.XPATH, f"//*[@aria-label='{target}' or @data-page='{target}']"
-    ):
-        try:
-            driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
-            time.sleep(0.3)
-            driver.execute_script("arguments[0].click();", el)
-            print(f"Clicked page {target} (aria/data attribute)")
-            return True
-        except Exception as e:
-            print(f"Strategy 2 failed: {e}")
-
-    # Strategy 3: next / > / » / suivant button
-    for el in driver.find_elements(By.XPATH, "//a | //button"):
-        txt   = el.text.strip().lower()
-        label = (el.get_attribute("aria-label") or "").lower()
-        if txt in [">", "»", "next", "suivant", "->"] or label in [">", "»", "next", "suivant"]:
-            try:
-                driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
-                time.sleep(0.3)
-                driver.execute_script("arguments[0].click();", el)
-                print(f"Clicked next button (label='{txt or label}')")
-                return True
-            except Exception as e:
-                print(f"Strategy 3 failed: {e}")
-
-    print(f"  No page {target} button found")
-    return False
-
-def scrape_page(driver, session, page_num, download_dir, filter_key):
-    """Scrape all PDFs from the current page. Returns count of files processed."""
-    time.sleep(DELAY)
-
-    file_prefix = {
-        "daily_stats": "daily_report",
-        "monthly_stats":  "monthly_report",
-    }.get(filter_key, filter_key)
-
-    def collect_entries():
-        entries, seen_hrefs = [], set()
-        all_links = driver.find_elements(By.CSS_SELECTOR, "a[href]")
-
-        i = 0
-        while i < len(all_links):
-            try:
-                link = all_links[i]
-                href = link.get_attribute("href") or ""
-                text = link.text.strip()
-            except StaleElementReferenceException:
-                print("Stale element detected, re-fetching links...")
-                return None
-
-            if href in seen_hrefs or not href:
-                i += 1
-                continue
-
-            if "télécharger" in text.lower() or "telecharger" in text.lower():
-                seen_hrefs.add(href)
-                entry = {"télécharger": href, "date": "unknown"}
-
-                try:
-                    parent = link.find_element(By.XPATH, "./ancestor::*[3]")
-                    for sp in parent.find_elements(By.CSS_SELECTOR, "span, div, p"):
-                        txt = sp.text.strip()
-                        if len(txt) == 10 and txt.count("/") == 2:
-                            entry["date"] = format_date(txt)
-                            break
-                except StaleElementReferenceException:
-                    pass
-                except Exception:
-                    pass
-
-                entries.append(entry)
-            i += 1
-
-        return entries
-
-    entries = None
-    for attempt in range(1, 4):
-        entries = collect_entries()
-        if entries is not None:
-            break
-        print(f"Retry attempt {attempt}/3...")
-        time.sleep(1)
-
-    if entries is None:
-        print("Could not collect links after 3 attempts, skipping page.")
-        return 0
-
-    print(f"Found {len(entries)} item(s) on this page")
-    count = 0
-
-    for idx, entry in enumerate(entries, 1):
-        date_str = entry.get("date", "unknown")
-
-        if entry.get("télécharger"):
-            filename = sanitize_filename(
-                f"{date_str}_{file_prefix}.pdf"
-            )
-            download_pdf(entry["télécharger"], filename, download_dir, session)
-            count += 1
-
-    return count
-
-def scrape(filter_key="daily_stats", historical=True):
-    """
-    Main scraping entry point.
-
-    Args:
-        filter_key  : "daily_stats" | "monthly_stats"
-        historical  : True | False
-    """
-    if filter_key not in FILTERS:
-        raise ValueError(f"Unknown filter_key '{filter_key}'. Choose from: {list(FILTERS)}")
-
-    filter_label = FILTERS[filter_key]
-    download_dir = DOWNLOAD_DIRS[filter_key]
+def scrape_daily(historical: bool, session: requests.Session):
+    download_dir = DOWNLOAD_DIRS["daily_stats"]
     os.makedirs(download_dir, exist_ok=True)
 
-    mode_label = "HISTORICAL (all pages)" if historical else "LATEST (page 1 only)"
-    print("=" * 100)
-    print(f"Bourse de Casablanca Scraper")
-    print(f"Filter  : {filter_label}")
-    print(f"Mode    : {mode_label}")
-    print(f"Output  : {os.path.abspath(download_dir)}")
-    print("=" * 100)
+    today      = date.today()
+    start_date = DAILY_HISTORY_START if historical else today
 
-    driver  = setup_driver()
+    total_found, total_missing = 0, 0
+    current = start_date
+
+    print(f"\n  Scraping daily reports from {start_date} to {today}...\n")
+
+    while current <= today:
+        if current.weekday() >= 5:
+            current += timedelta(days=1)
+            continue
+
+        filename = f"{current.strftime('%Y-%m-%d')}_daily_report.pdf"
+        filepath = os.path.join(download_dir, filename)
+
+        if os.path.exists(filepath):
+            print(f"  ⏭  Already exists: {filename}")
+            total_found += 1
+            current += timedelta(days=1)
+            continue
+
+        found = False
+        for url in daily_urls(current):
+            if download_file(url, filepath, session):
+                found = True
+                total_found += 1
+                break
+            time.sleep(DELAY)
+
+        if not found:
+            total_missing += 1  # holiday or no session — skip silently
+
+        current += timedelta(days=1)
+
+    return total_found, total_missing
+
+
+def monthly_urls(report_month: date, publish_month: date) -> list:
+    """
+    Returns all known URL patterns to try for a given report/publish month combo.
+    """
+    m = report_month.month
+    y = report_month.year
+    pub = publish_month.strftime('%Y-%m')
+
+    return [
+        # Pattern 1 — standard (most reports)
+        f"https://media.casablanca-bourse.com/sites/default/files/"
+        f"{pub}/rapport_mensuel_{m}_{y}.pdf",
+
+        # Pattern 2 — zero-padded month (e.g. Jan/Feb 2025)
+        f"https://media.casablanca-bourse.com/sites/default/files/"
+        f"{pub}/rapport_mensuel_{m:02d}_{y}.pdf",
+
+        # Pattern 3 — legacy path, no publish month folder (e.g. Jan 2023)
+        f"https://media.casablanca-bourse.com/sites/default/files/"
+        f"BourseWeb/Edition_rapport_BI/statistiques/Mensuel/"
+        f"Rapport%20Mensuel_{m}_{y}.pdf",
+    ]
+
+
+def scrape_monthly(historical: bool, session: requests.Session):
+    download_dir = DOWNLOAD_DIRS["monthly_stats"]
+    os.makedirs(download_dir, exist_ok=True)
+
+    today = date.today()
+    latest_report_month = (today.replace(day=1) - relativedelta(months=1))
+    start_month = MONTHLY_HISTORY_START.replace(day=1) if historical else latest_report_month
+
+    total_found, total_missing = 0, 0
+    current = start_month
+
+    print(f"\n  Scraping monthly reports from {start_month.strftime('%Y-%m')} "
+          f"to {latest_report_month.strftime('%Y-%m')}...\n")
+
+    while current <= latest_report_month:
+        filename = f"{current.strftime('%Y-%m')}_monthly_report.pdf"
+        filepath = os.path.join(download_dir, filename)
+
+        if os.path.exists(filepath):
+            print(f"  ⏭  Already exists: {filename}")
+            total_found += 1
+            current += relativedelta(months=1)
+            continue
+
+        found = False
+
+        # Outer loop: try each publish month (report_month+1 up to +12)
+        for months_ahead in range(1, 13):
+            publish_month = current + relativedelta(months=months_ahead)
+
+            if publish_month > today:
+                break
+
+            # Inner loop: try all URL patterns for this publish month
+            for url in monthly_urls(current, publish_month):
+                print(f"  ⟳  {current.strftime('%Y-%m')} trying {url.split('files/')[-1]}...")
+                if download_file(url, filepath, session):
+                    found = True
+                    break
+                time.sleep(DELAY)
+
+            if found:
+                total_found += 1
+                break
+
+        # If still not found, try legacy pattern once (no publish month in path)
+        if not found:
+            legacy_url = (
+                f"https://media.casablanca-bourse.com/sites/default/files/"
+                f"BourseWeb/Edition_rapport_BI/statistiques/Mensuel/"
+                f"Rapport%20Mensuel_{current.month}_{current.year}.pdf"
+            )
+            print(f"  ⟳  {current.strftime('%Y-%m')} trying legacy path...")
+            if download_file(legacy_url, filepath, session):
+                found = True
+                total_found += 1
+
+        if not found:
+            print(f"  –  {current.strftime('%Y-%m')}: not found in any pattern or publish month")
+            total_missing += 1
+
+        current += relativedelta(months=1)
+
+    return total_found, total_missing
+
+
+def scrape(filter_key: str = "daily_stats", historical: bool = True):
+    """
+    Args:
+        filter_key : "daily_stats"   → Bulletin de la cote (BCFR PDFs)
+                     "monthly_stats" → Rapport des statistiques mensuelles
+        historical : True  → download everything from the history start date
+                     False → download only the latest file
+    """
+    if filter_key not in DOWNLOAD_DIRS:
+        raise ValueError(f"Unknown filter_key '{filter_key}'. Choose from: {list(DOWNLOAD_DIRS)}")
+
+    mode_label = "HISTORICAL" if historical else "LATEST ONLY"
+
+    print("=" * 60)
+    print(f"  Bourse de Casablanca — Direct URL Scraper")
+    print(f"  Filter : {filter_key}")
+    print(f"  Mode   : {mode_label}")
+    print("=" * 60)
+
     session = requests.Session()
-    total   = 0
 
-    try:
-        print(f"\n-> Loading page...")
-        driver.get(PAGE_URL)
-        wait = WebDriverWait(driver, 20)
+    if filter_key == "daily_stats":
+        found, missing = scrape_daily(historical, session)
+    else:
+        found, missing = scrape_monthly(historical, session)
 
-        print(f"-> Selecting '{filter_label}'...")
-        try:
-            dropdown = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "select")))
-            Select(dropdown).select_by_visible_text(filter_label)
-            time.sleep(0.5)
-            print("Filter selected")
+    print(f"\n{'=' * 60}")
+    print(f"  Done!  {found} downloaded,  {missing} not found (holidays/gaps)")
+    print(f"  Saved to: {os.path.abspath(DOWNLOAD_DIRS[filter_key])}")
+    print(f"{'=' * 60}")
 
-            appliquer = wait.until(EC.element_to_be_clickable((
-                By.XPATH,
-                "//button[normalize-space(text())='Appliquer'] | //input[@value='Appliquer']"
-            )))
-            driver.execute_script("arguments[0].click();", appliquer)
-            print("'Appliquer' clicked")
-            time.sleep(2)
-        except Exception as e:
-            print(f"Filter failed ({e}), proceeding...")
 
-        for cookie in driver.get_cookies():
-            session.cookies.set(cookie["name"], cookie["value"])
-
-        if DEBUG:
-            debug_pagination(driver)
-
-        page_num = 1
-        while True:
-            print(f"\n{'═'*10}")
-            print(f"Page {page_num}")
-            print(f"{'═'*10}")
-
-            old_date = get_first_bulletin_date(driver)
-            total += scrape_page(driver, session, page_num, download_dir, filter_key)
-
-            if not historical:
-                print("\nLatest-only mode - stopping after page 1.")
-                break
-
-            if not click_next_page(driver, page_num):
-                print("\nNo more pages. Scraping complete!")
-                break
-
-            print(f"-> Waiting for page {page_num + 1} to load...")
-            if not wait_for_page_change(driver, old_date):
-                print("Page content didn't change - likely last page.")
-                break
-
-            page_num += 1
-
-        print(f"\n{'='*100}")
-        print(f"Done! {total} file(s) downloaded.")
-        print(f"Saved to: {os.path.abspath(download_dir)}")
-        print(f"{'='*100}")
-
-    finally:
-        driver.quit()
-
+# ─── Entry point ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     scrape(
         filter_key = "daily_stats",   # "daily_stats" | "monthly_stats"
-        historical = True,            # True = all pages | False = latest page only
+        historical = True,            # True = full history | False = latest only
     )
