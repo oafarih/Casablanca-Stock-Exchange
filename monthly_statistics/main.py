@@ -1,11 +1,17 @@
 import os
 from pathlib import Path
-from typing import List, Tuple, Dict
 
 import pdfplumber
 import pandas as pd
 import numpy as np
 
+YEARS = [
+    "2023", "2024", "2025", "2026"
+]
+MONTHS = [
+    "01", "02", "03", "04", "05", "06",
+    "07", "08", "09", "10", "11", "12"
+]
 TABLES_PAGE = {
     "MASI": 8,
     "INDEX_PRICE": 9,
@@ -56,7 +62,7 @@ class ExtractTables:
         self.month = month
         self.pdf_path = DATA_PATH / "raw" / year / f"{year}_{month}.pdf"
 
-    def get_tables(self) -> Tuple[Dict, int]:
+    def get_tables(self) -> tuple[dict[int, list[pd.DataFrame]], int]:
         tables = {}
         with pdfplumber.open(self.pdf_path) as pdf:
             n_pages = len(pdf.pages)
@@ -82,7 +88,7 @@ class ExtractTables:
     def clean_numeric_series(
             self,
             series: pd.Series,
-            dash_replacement: str | float | None = None,
+            dash_replacement = None,
             empty_to_nan: bool = False,
         ) -> pd.Series:
         cleaned = series.str.replace(" ", "", regex=False).str.replace(",", ".", regex=False)
@@ -156,7 +162,7 @@ class ExtractTables:
                 df[col] = self.clean_numeric_series(df[col], dash_replacement="0")
         return df
 
-    def process_assets_volume(self, tables: List[pd.DataFrame]) -> pd.DataFrame:
+    def process_assets_volume(self, tables: list[pd.DataFrame]) -> pd.DataFrame:
         df = pd.concat([
             self.check_columns(
                 table, "Secteur / Instrument"
@@ -196,7 +202,7 @@ class ExtractTables:
                 df[col] = self.clean_numeric_series(df[col], dash_replacement="0")
         return df
 
-    def process_assets_hlc(self, tables: List[pd.DataFrame]) -> pd.DataFrame:
+    def process_assets_hlc(self, tables: list[pd.DataFrame]) -> pd.DataFrame:
         dfs = []
         for t in tables:
             table = t.copy()
@@ -241,7 +247,7 @@ class ExtractTables:
             df[col] = df[col].fillna(df["Last_Year_Close"])
         return df
         
-    def process_assets_central_mkt(self, tables: List[pd.DataFrame]) -> pd.DataFrame:
+    def process_assets_central_mkt(self, tables: list[pd.DataFrame]) -> pd.DataFrame:
         dfs = []
         for t in tables:
             table = t.copy()
@@ -326,11 +332,6 @@ class ExtractTables:
             df.to_csv(output_dir / f"{filename}.csv", index=False)
 
 if __name__ == "__main__":
-    YEARS = ["2023", "2024", "2025", "2026"]
-    MONTHS = [
-        "01", "02", "03", "04", "05", "06",
-        "07", "08", "09", "10", "11", "12"
-    ]
     year_month = [
         (y, m)
         for y in YEARS
