@@ -1,5 +1,4 @@
 Sector,Asset,Current_Month_High,Current_Month_Low,Current_Year_High,Current_Year_Low,Last_Year_Close,Last_Month_Close
-Agroalimentaire et Production,CARTIER SAADA,33.47,29.65,35.0,21.82,22.0,31.59
 Agroalimentaire et Production,COSUMAR,197.0,190.0,204.2,185.0,195.0,195.95
 Agroalimentaire et Production,DARI COUSPATE,3593.0,3593.0,3593.0,3200.0,3200.0,3593.0
 Agroalimentaire et Production,LESIEUR CRISTAL,300.0,275.0,300.0,255.05,270.0,300.0
@@ -30,7 +29,6 @@ Boissons,SOCIETE DES BOISSONS DU MAROC,2540.0,2330.0,2893.0,2200.0,2257.0,2449.0
 Chimie,MAGHREB OXYGENE,217.0,204.0,232.95,195.0,230.0,204.0
 Chimie,SNEP,545.8,489.0,655.0,472.0,490.0,509.9
 Distributeurs,AUTO HALL,75.99,71.03,83.0,62.0,67.75,73.0
-Distributeurs,AUTO NEJMA,1951.0,1951.0,2325.0,1951.0,2470.0,1951.0
 Distributeurs,ENNAKL,35.2,33.58,37.75,31.0,31.0,35.2
 Distributeurs,FENIE BROSSETTE,114.0,96.0,126.0,83.0,94.32,98.1
 Distributeurs,LABEL VIE,4499.0,4114.0,4750.0,4100.0,4200.0,4390.0
@@ -58,7 +56,6 @@ Participation et promotion immobilières,DOUJA PROM ADDOHA,32.5,28.4,37.95,14.36
 Participation et promotion immobilières,RESIDENCES DAR SAADA,85.0,70.13,106.8,21.7,21.7,79.05
 Pétrole et Gaz,AFRIQUIA GAZ,4130.0,3900.0,4300.0,3900.0,4000.0,3900.0
 Pétrole et Gaz,TOTALENERGIES MARKETING MAROC,1400.0,1315.0,1509.0,1150.0,1160.0,1379.0
-Santé,AKDITAL,694.0,667.1,760.0,495.0,496.0,691.0
 Services de transport,SODEP-Marsa Maroc,316.0,283.15,316.0,270.0,278.0,312.0
 Sociétés de financement et Autres Activités Financières,EQDOM,1240.0,1058.0,1240.0,990.0,987.2,1058.0
 Sociétés de financement et Autres Activités Financières,MAGHREBAIL,972.0,972.0,999.0,909.0,910.0,972.0
