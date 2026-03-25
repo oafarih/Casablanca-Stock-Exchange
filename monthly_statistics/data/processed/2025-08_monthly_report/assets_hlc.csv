@@ -1,0 +1,73 @@
+Sector,Asset,Current_Month_High,Current_Month_Low,Current_Year_High,Current_Year_Low,Last_Year_Close,Last_Month_Close
+Agroalimentaire et Production,COSUMAR,250.0,232.05,266.0,187.0,190.0,237.95
+Agroalimentaire et Production,DARI COUSPATE,4000.0,3761.0,4000.0,3201.0,3450.0,4000.0
+Agroalimentaire et Production,LESIEUR CRISTAL,300.0,279.0,300.0,265.0,300.0,300.0
+Agroalimentaire et Production,MUTANDIS SCA,326.6,270.0,345.9,267.0,304.0,299.0
+Agroalimentaire et Production,UNIMER,164.0,155.0,177.0,155.0,170.0,163.0
+Assurances,AFMA,1435.0,1307.0,1435.0,1080.0,1101.0,1435.0
+Assurances,AGMA,6890.0,6392.0,7000.0,6300.0,6875.0,6890.0
+Assurances,ATLANTASANAD,163.0,138.3,170.0,123.0,127.5,154.0
+Assurances,SANLAM MAROC,2144.0,1976.0,2196.0,1734.0,1829.0,2070.0
+Assurances,WAFA ASSURANCE,5299.0,5050.0,5600.0,4096.0,4460.0,5250.0
+Banques,ATTIJARIWAFA BANK,790.0,743.0,790.0,571.0,569.0,781.0
+Banques,BANK OF AFRICA,270.0,251.5,282.9,170.0,205.0,251.5
+Banques,BCP,340.0,320.0,350.0,264.5,275.0,323.0
+Banques,BMCI,630.0,590.0,679.0,470.0,580.0,610.9
+Banques,CDM,1107.0,1020.0,1189.0,923.5,930.0,1075.0
+Banques,CFG BANK,259.0,241.0,259.0,198.0,222.0,254.0
+Banques,CIH,455.0,415.1,472.39,384.8,395.0,430.0
+Bâtiment et Matériaux de Construction,AFRIC INDUSTRIES SA,359.0,317.0,398.9,298.0,303.95,340.0
+Bâtiment et Matériaux de Construction,ALUMINIUM DU MAROC,1900.0,1845.0,1985.0,1394.0,1442.0,1876.0
+Bâtiment et Matériaux de Construction,CIMENTS DU MAROC,2179.0,1985.0,2179.0,1710.0,1880.0,2100.0
+Bâtiment et Matériaux de Construction,COLORADO,99.99,60.3,99.99,55.1,56.0,89.0
+Bâtiment et Matériaux de Construction,JET CONTRACTORS,2700.0,2100.0,2799.0,1700.0,1890.0,2370.0
+Bâtiment et Matériaux de Construction,LafargeHolcim Maroc,2190.0,1950.0,2190.0,1710.0,1935.0,2144.0
+Bâtiment et Matériaux de Construction,SONASID,2748.0,2400.0,2748.0,990.0,983.9,2600.0
+Bâtiment et Matériaux de Construction,TGCC S.A,1100.0,990.1,1100.0,476.0,476.0,1050.0
+Boissons,OULMES,1221.0,1169.0,1381.0,1150.0,1233.0,1221.0
+Boissons,SOCIETE DES BOISSONS DU MAROC,2141.0,1970.0,2479.0,1913.0,2360.0,2100.0
+Chimie,MAGHREB OXYGENE,445.0,400.0,594.9,240.0,245.05,430.0
+Chimie,SNEP,718.0,656.0,750.0,574.0,595.0,656.0
+Distributeurs,AUTO HALL,114.0,80.0,114.0,63.64,66.0,95.0
+Distributeurs,AUTO NEJMA,2068.0,2068.0,2187.0,2064.0,2068.0,2187.0
+Distributeurs,FENIE BROSSETTE,608.0,426.0,608.0,101.5,106.45,490.25
+Distributeurs,LABEL VIE,5080.0,4600.0,5080.0,3900.0,4200.0,4903.0
+Distributeurs,REALISATIONS MECANIQUES,566.0,500.0,670.0,376.0,400.0,538.8
+Distributeurs,STOKVIS NORD AFRIQUE,118.0,77.0,118.0,15.81,16.37,109.0
+Electricité,TAQA MOROCCO,2977.0,2800.0,3240.0,1345.0,1340.0,2885.0
+Industrie Agricole,CMGP GROUP,439.95,375.0,439.95,286.0,290.0,392.0
+Industrie Pharmaceutique,PROMOPHARM S.A.,1489.0,1120.0,1489.0,938.0,950.0,1303.0
+Industrie Pharmaceutique,SOTHEMA,1850.0,1727.0,1950.0,921.0,925.0,1850.0
+Ingénieries et Biens d'Equipement Industriels,STROC INDUSTRIE,258.0,197.05,331.0,41.5,42.05,229.8
+Loisirs et Hôtels,RISMA,418.0,361.0,418.0,224.0,224.05,405.0
+"Matériels, Logiciels et Services Informatiques",DISTY TECHNOLOGIES,438.0,324.6,438.0,255.2,259.5,408.8
+"Matériels, Logiciels et Services Informatiques",DISWAY,929.4,726.0,929.4,631.0,638.0,870.0
+"Matériels, Logiciels et Services Informatiques",HPS,600.0,580.0,701.0,535.0,607.0,585.0
+"Matériels, Logiciels et Services Informatiques",IB MAROC.COM,82.99,69.2,105.45,32.5,34.92,78.5
+"Matériels, Logiciels et Services Informatiques",INVOLYS,184.0,156.05,260.0,89.11,96.23,163.95
+"Matériels, Logiciels et Services Informatiques",M2M Group,576.0,496.2,600.0,476.1,529.0,538.5
+"Matériels, Logiciels et Services Informatiques",MICRODATA,1000.0,930.0,1025.0,623.0,605.0,935.0
+"Matériels, Logiciels et Services Informatiques",S.M MONETIQUE,825.0,600.0,825.0,240.9,235.0,765.0
+Mines,MANAGEM,5800.0,5321.0,5800.0,2832.0,2889.0,5789.0
+Mines,MINIERE TOUISSIT,2939.0,2602.0,2950.0,1580.0,1616.0,2800.0
+Mines,REBAB COMPANY,110.0,90.78,110.0,70.62,100.0,106.0
+Mines,SMI,2840.0,2412.0,3200.0,1920.0,1971.0,2520.0
+Participation et promotion immobilières,ALLIANCES,568.9,474.0,629.0,435.0,480.0,535.0
+Participation et promotion immobilières,DOUJA PROM ADDOHA,42.47,36.01,48.0,32.5,39.3,38.5
+Participation et promotion immobilières,RESIDENCES DAR SAADA,163.0,136.3,163.0,76.29,75.2,152.0
+Pétrole et Gaz,AFRIQUIA GAZ,4494.0,4251.0,4899.0,3725.0,3760.0,4480.0
+Pétrole et Gaz,TOTALENERGIES MARKETING MAROC,1815.0,1713.0,2062.0,1477.0,1500.0,1750.0
+Santé,VICENNE,485.0,437.0,514.8,259.55,,470.0
+Services de transport,SODEP-Marsa Maroc,999.9,888.0,999.9,536.0,536.0,972.0
+Sociétés de financement et Autres Activités Financières,EQDOM,1359.0,1150.0,1359.0,1037.0,1219.0,1186.0
+Sociétés de financement et Autres Activités Financières,MAGHREBAIL,1001.0,900.0,1001.0,900.0,900.0,900.0
+Sociétés de financement et Autres Activités Financières,MAROC LEASING,400.0,367.0,400.0,353.0,370.0,400.0
+Sociétés de financement et Autres Activités Financières,SALAFIN,610.0,573.5,697.0,525.1,548.0,584.0
+Sociétés de placement immobilier,ARADEI CAPITAL,478.5,463.0,495.9,445.0,479.95,466.0
+Sociétés de placement immobilier,BALIMA,300.0,240.1,300.0,215.0,219.0,299.0
+Sociétés de placement immobilier,IMMORENTE INVEST,90.0,87.65,92.5,84.21,90.0,89.5
+Sociétés de Portefeuilles / Holdings,DELTA HOLDING,90.0,79.0,94.0,56.5,57.0,85.0
+Sociétés de Portefeuilles / Holdings,ZELLIDJA S.A,295.0,245.05,314.95,107.95,102.0,245.05
+Sylviculture et Papier,MED PAPER,42.0,32.46,42.0,19.84,20.53,33.29
+Télécommunications,ITISSALAT AL-MAGHRIB,125.0,118.4,125.0,82.12,82.01,123.9
+Transport,CTM,969.0,905.0,1325.0,820.0,1097.0,966.0
