@@ -4,18 +4,6 @@ import pdfplumber
 import pandas as pd
 import numpy as np
 
-TABLES_PAGE = {
-    "MASI": 8,
-    "INDEX_PRICE": 9,
-    "INDEX_HLC": 10,
-    "SECTOR_VOLUME": 11,
-    "ASSET_VOLUME": [13, 14, 15],
-    "ASSET_HLC": [16, 17, 18],
-    "ASSET_CENTRAL_MTD": [20, 21, 22],
-    "ASSET_CENTRAL_YTD": [23, 24],
-    "ASSET_INSTITUTIONAL_MTD": {31: 26, 30: 25},
-    "ASSET_INSTITUTIONAL_YTD": {31: 27, 30: 26},
-}
 SECTORS = [
     "Agroalimentaire et Production", "Assurances", "Banques", "Bâtiment et Matériaux de Construction",
     "Boissons", "Chimie", "Distributeurs", "Electricité", "Industrie Agricole", "Industrie Pharmaceutique",
@@ -23,6 +11,21 @@ SECTORS = [
     "Mines", "Participation et promotion immobilières", "Pétrole et Gaz", "Santé", "Services de transport",
     "Sociétés de financement et Autres Activités Financières", "Sociétés de placement immobilier",
     "Sociétés de Portefeuilles / Holdings", "Sylviculture et Papier", "Télécommunications", "Transport"
+]
+INDEXES = [
+    'MASI', 'MASI (EUR)', 'MASI (USD)', 'MASI RENTABILITE BRUT', 'MASI RENTABILITE NET', 'MASI 20',
+    'MASI ESG', 'MASI MID AND SMALL CAP', 'MASI AGROALIMENTAIRE / PRODUCTION', 'MASI ASSURANCES',
+    'MASI BATIMENT ET MATERIAUX DE CONSTRUCTION', 'MASI BANQUES', 'MASI BOISSONS', 'MASI CHIMIE',
+    'MASI DISTRIBUTEURS', 'MASI ELECTRICITE', 'MASI INGENIERIES ET BIENS D’EQUIPEMENT INDUSTRIELS',
+    'MASI PARTICIPATION ET PROMOTION IMMOBILIERES', 'MASI LOISIRS ET HOTELS',
+    'MASI MATERIELS,LOGICIELS ET SERVICES INFORMATIQUES', 'MASI MINES', 'MASI PETROLE ET GAZ',
+    'MASI INDUSTRIE PHARMACEUTIQUE', 'MASI SANTE', 'MASI SERVICES DE TRANSPORT',
+    'MASI SOCIETE DE FINANCEMENT ET AUTRES ACTIVITES FINANCIE', 'MASI SOCIETES DE PORTEFEUILLES - HOLDINGS',
+    'MASI SOCIETES DE PLACEMENT IMMOBILIER', 'MASI SYLVICULTURE ET PAPIER',
+    'MASI TELECOMMUNICATIONS', 'MASI TRANSPORT', 'MASI INDUSTRIE AGRICOLE'
+]
+SEGMENTS = [
+    "Principal A", "Principal B", "Principal F", "Alternatif A"
 ]
 ASSETS = [
     "CARTIER SAADA", "COSUMAR", "DARI COUSPATE", "LESIEUR CRISTAL", "MUTANDIS SCA", "UNIMER", "AFMA",
@@ -39,6 +42,36 @@ ASSETS = [
     "CASH PLUS S.A", "EQDOM", "MAGHREBAIL", "MAROC LEASING", "SALAFIN", "ARADEI CAPITAL", "BALIMA",
     "IMMORENTE INVEST", "DELTA HOLDING", "ZELLIDJA S.A", "MED PAPER", "ITISSALAT AL-MAGHRIB", "CTM"
 ]
+TABLE_TITLES = {
+    "MASI_PRICE": [
+        "evolution journaliere des indices masi et masi 20\n",
+        "eevvoolluuttiioonn jjoouurrnnaalliieerree ddeess iinnddiicceess mmaassii eett mmaassii 2200\n"
+    ],
+    "INDEX_OHLC": [
+        "evolution mensuelle des indices\n",
+        "eevvoolluuttiioonn mmeennssuueellllee ddeess iinnddiicceess\n"
+    ],
+    "SECTOR_VOLUME": [
+        "statistiques parsecteur\n",
+        "ssttaattiissttiiqquueess ppaarr sseecctteeuurr\n"
+    ],
+    "SEGMENT_VOLUME": [
+        "statistiques par compartiment\n",
+        "ssttaattiissttiiqquueess ppaarr ccoommppaarrttiimmeenntt\n"
+    ],
+    "ASSET_CAPITALIZATION": [
+        "capitalisation boursiere\n",
+        "ccaappiittaalliissaattiioonn bboouurrssiieerree\n"
+    ],
+    "ASSET_CENTRAL_MKT_VOLUME": [
+        "statistiques par instrument\ncumul mois - marche central\n",
+        "ssttaattiissttiiqquueess ppaarr iinnssttrruummeenntt\nccuummuull mmooiiss -- mmaarrcchhee cceennttrraall\n"
+    ],
+    "ASSET_BLOCK_MKT_VOLUME": [
+        "statistiques par instrument -marche de blocs-mensuel\n",
+        "ssttaattiissttiiqquueess ppaarr iinnssttrruummeenntt --mmaarrcchhee ddee bbllooccss--mmeennssuueell\n"
+    ]
+}
 FR_MONTHS_MAP = {
     "janvier": "01", "février": "02", "mars": "03",
     "avril": "04", "mai": "05", "juin": "06",
@@ -46,13 +79,33 @@ FR_MONTHS_MAP = {
     "octobre": "10", "novembre": "11", "décembre": "12"
 }
 DATA_PATH = Path(__file__).resolve().parent / "data"
-RAW_DIR = DATA_PATH / "raw"
-PROCESSED_DIR = DATA_PATH / "processed"
 
-def get_tables(pdf_path: Path) -> tuple[dict[int, list[pd.DataFrame]], int]:
+def get_text(pdf_path: Path) -> dict[int, str]:
+    content: dict[int, str] = {}
+    with pdfplumber.open(pdf_path) as pdf:
+        for i, page in enumerate(pdf.pages):
+            page_text = page.extract_text() or ""
+            content[i] = page_text
+    return content
+
+def get_table_pages(pdf_path: Path, titles: dict[str, list[str]]) -> dict[str, list[int]]:
+    content = get_text(pdf_path)
+    table_pages: dict[str, list[int]] = {}
+    for page_num, page_content in content.items():
+        norm_content = page_content.lower().replace(" ", "").replace("-", "")
+        for table_name in titles.keys():
+            table_titles = titles[table_name]
+            if table_name not in table_pages.keys():
+                table_pages[table_name] = []
+            for title in table_titles:
+                norm_title = title.lower().replace(" ", "").replace("-", "")
+                if norm_title in norm_content:
+                    table_pages[table_name].append(page_num+1)
+    return table_pages
+
+def get_tables(pdf_path: Path) -> dict[int, list[pd.DataFrame]]:
     tables: dict[int, list[pd.DataFrame]] = {}
     with pdfplumber.open(pdf_path) as pdf:
-        n_pages = len(pdf.pages)
         for i, page in enumerate(pdf.pages, start=1):
             page_tables = page.extract_tables()
             if not page_tables:
@@ -65,8 +118,7 @@ def get_tables(pdf_path: Path) -> tuple[dict[int, list[pd.DataFrame]], int]:
                     dfs.append(df)
             if dfs:
                 tables[i] = dfs
-    return tables, n_pages
-
+    return tables
 
 def check_columns(df: pd.DataFrame, column_name: str) -> pd.DataFrame:
     if df.columns[0] != column_name:
@@ -74,7 +126,6 @@ def check_columns(df: pd.DataFrame, column_name: str) -> pd.DataFrame:
         df = df.iloc[df[df[column_name] == column_name].index[0] + 1:]
         df = df.reset_index(drop=True)
     return df
-
 
 def clean_numeric_series(
         series: pd.Series,
@@ -88,73 +139,70 @@ def clean_numeric_series(
         cleaned = cleaned.replace("-", dash_replacement)
     return cleaned.astype(float)
 
-
 def process_masi_prices(table: pd.DataFrame) -> pd.DataFrame:
     df = table.copy()
     df = check_columns(df, "Date")
     df = df.loc[:, ["Date", "Valeur"]]
     df["Date"] = pd.to_datetime(df["Date"], dayfirst=True)
     df["Valeur"] = clean_numeric_series(df["Valeur"])
-    df = df.rename(columns={"Valeur": "Price_Close"})
+    df = df.rename(columns={"Valeur": "Close"})
     return df
 
-
-def process_index_prices(table: pd.DataFrame) -> pd.DataFrame:
-    df = table.copy()
-    df = check_columns(df, "Année")
-    timestamps = [
-        pd.to_datetime(f"{year}-{FR_MONTHS_MAP[month]}")
-        for year, month in zip(df.columns[1:].to_list(), df.iloc[0, 1:].to_list())
-    ]
-    df = df.T.reset_index(drop=True).drop(columns=0)
-    df.columns = df.iloc[0].to_list()
-    df = df.iloc[1:].apply(lambda x: clean_numeric_series(x, empty_to_nan=True), axis=0)
-    df.columns = [col.upper() for col in df.columns]
-    df["Date"] = timestamps
-    df = df.melt(id_vars=["Date"], var_name="Index_Name", value_name="Price_Close")
-    return df
-
-
-def process_index_hlc(table: pd.DataFrame) -> pd.DataFrame:
+def process_index_ohlc(table: pd.DataFrame) -> pd.DataFrame:
     df = table.copy()
     df = check_columns(df, "Indice")
-    df = df.drop(columns=["Performanc\ne annuelle"])
+    df = df.iloc[:, :-3]
     df.columns = [
-        "Index_Name",
-        "Last_Month_Close",
-        "Current_Month_Close",
-        "Current_Month_Low",
-        "Current_Month_High",
-        "Current_Year_Low",
-        "Current_Year_High",
+        "Index",
+        "Open",
+        "Close",
+        "Low",
+        "High"
     ]
+    df["Index"] = df["Index"].str.upper()
+    df = df.loc[df["Index"].isin(INDEXES)]
     for col in df.columns:
-        if col != "Index_Name":
+        if col != "Index":
             df[col] = clean_numeric_series(df[col], empty_to_nan=True)
-    df["Index_Name"] = df["Index_Name"].str.upper()
     return df
-
 
 def process_sector_volume(table: pd.DataFrame) -> pd.DataFrame:
     df = table.copy()
     df = check_columns(df, "Secteur")
-    df = df.drop([0, len(df) - 1])
     df.columns = [
         "Sector",
         "Number_of_Assets",
-        "Central_Market_MAD",
-        "Central_Market_Shares",
-        "Institutional_Market_MAD",
-        "Institutional_Market_Shares",
+        "Central_MAD",
+        "Central_Shares",
+        "Blockt_MAD",
+        "Block_Shares",
         "Market_Capitalization",
     ]
+    df = df.loc[df["Sector"].isin(SECTORS)]
     for col in df.columns:
         if col != "Sector":
             df[col] = clean_numeric_series(df[col], dash_replacement="0")
     return df
 
+def process_segment_volume(table: pd.DataFrame) -> pd.DataFrame:
+    df = table.copy()
+    df = check_columns(df, "Compartiment")
+    df.columns = [
+        "Segment",
+        "Number_of_Assets",
+        "Central_MAD",
+        "Central_Shares",
+        "Blockt_MAD",
+        "Block_Shares",
+        "Market_Capitalization",
+    ]
+    df = df.loc[df["Segment"].isin(SEGMENTS)]
+    for col in df.columns:
+        if col != "Segment":
+            df[col] = clean_numeric_series(df[col], dash_replacement="0")
+    return df
 
-def process_assets_volume(tables: list[pd.DataFrame]) -> pd.DataFrame:
+def process_assets_capitalization(tables: list[pd.DataFrame]) -> pd.DataFrame:
     df = pd.concat(
         [
             check_columns(table, "Secteur / Instrument")
@@ -179,73 +227,19 @@ def process_assets_volume(tables: list[pd.DataFrame]) -> pd.DataFrame:
     df.insert(1, "Instrument", instrument_col)
     df = (
         df.loc[df["Instrument"].isin(ASSETS)]
-        .drop(columns=["Secteur / Instrument"])
+        .drop(columns=["Secteur / Instrument", "Dernier cours en\nMAD"])
         .reset_index(drop=True)
     )
     df.columns = [
         "Sector",
         "Asset",
         "Number_of_Shares",
-        "Current_Month_Close",
         "Market_Capitalization",
     ]
     for col in df.columns:
         if col not in ["Sector", "Asset"]:
             df[col] = clean_numeric_series(df[col], dash_replacement="0")
     return df
-
-
-def process_assets_hlc(tables: list[pd.DataFrame]) -> pd.DataFrame:
-    dfs = []
-    for t in tables:
-        table = t.copy()
-        table = check_columns(table, "Classe / Instrument")
-
-        sector_col = []
-        instrument_col = []
-        current_sector = None
-        for val in table["Classe / Instrument"]:
-            if val in SECTORS:
-                current_sector = val
-                sector_col.append(val)
-                instrument_col.append(None)
-            else:
-                sector_col.append(current_sector)
-                instrument_col.append(val)
-
-        table.insert(0, "Sector", sector_col)
-        table.insert(1, "Instrument", instrument_col)
-        table = (
-            table.loc[table["Instrument"].isin(ASSETS)]
-            .drop(columns=["Classe / Instrument"])
-            .iloc[1:]
-            .dropna(axis=1, how="all")
-        )
-        dfs.append(table)
-    df = pd.concat(dfs).drop_duplicates(ignore_index=True)
-    df = df.iloc[:, :-2]
-    df.columns = [
-        "Sector",
-        "Asset",
-        "Current_Month_High",
-        "Current_Month_Low",
-        "Current_Year_High",
-        "Current_Year_Low",
-        "Last_Year_Close",
-        "Last_Month_Close",
-    ]
-    for col in df.columns:
-        if col not in ["Sector", "Asset"]:
-            df[col] = clean_numeric_series(df[col], dash_replacement=np.nan)
-    for col in [
-        "Current_Month_High",
-        "Current_Month_Low",
-        "Current_Year_High",
-        "Current_Year_Low",
-    ]:
-        df[col] = df[col].fillna(df["Last_Year_Close"])
-    return df
-
 
 def process_assets_central_mkt(tables: list[pd.DataFrame]) -> pd.DataFrame:
     dfs = []
@@ -264,8 +258,7 @@ def process_assets_central_mkt(tables: list[pd.DataFrame]) -> pd.DataFrame:
             df[col] = clean_numeric_series(df[col])
     return df
 
-
-def process_assets_institutional_mkt(table: pd.DataFrame) -> pd.DataFrame:
+def process_assets_block_mkt(table: pd.DataFrame) -> pd.DataFrame:
     df = table.copy()
     df = check_columns(df, "Classe / Instrument").dropna(axis=1, how="all")
     df = df[df["Classe / Instrument"].isin(ASSETS)]
@@ -275,57 +268,48 @@ def process_assets_institutional_mkt(table: pd.DataFrame) -> pd.DataFrame:
             df[col] = clean_numeric_series(df[col])
     return df
 
-
 def extract_one_pdf(pdf_path: Path) -> None:
-    tables, n_pages = get_tables(pdf_path)
+    tables = get_tables(pdf_path)
+    tables_page = get_table_pages(pdf_path, TABLE_TITLES)
 
-    table_masi = tables[TABLES_PAGE["MASI"]][0]
-    table_masi20 = tables[TABLES_PAGE["MASI"]][1]
-    table_index_prices = tables[TABLES_PAGE["INDEX_PRICE"]][0]
-    table_index_hlc = tables[TABLES_PAGE["INDEX_HLC"]][0]
-    table_sector_volume = tables[TABLES_PAGE["SECTOR_VOLUME"]][0]
-    tables_assets_volume = [tables[p][0] for p in TABLES_PAGE["ASSET_VOLUME"]]
-    tables_assets_hlc = [tables[p][0] for p in TABLES_PAGE["ASSET_HLC"]]
-    tables_assets_central_mkt_mtd = [tables[p][0] for p in TABLES_PAGE["ASSET_CENTRAL_MTD"]]
-    tables_assets_central_mkt_ytd = [tables[p][0] for p in TABLES_PAGE["ASSET_CENTRAL_YTD"]]
-    table_assets_institutional_mkt_mtd = tables[TABLES_PAGE["ASSET_INSTITUTIONAL_MTD"][n_pages]][0]
-    table_assets_institutional_mkt_ytd = tables[TABLES_PAGE["ASSET_INSTITUTIONAL_YTD"][n_pages]][0]
+    table_masi = tables[tables_page["MASI_PRICE"][0]][0]
+    table_masi20 = tables[tables_page["MASI_PRICE"][0]][1]
+    table_index_ohlc = tables[tables_page["INDEX_OHLC"][0]][0]
+    table_sector_volume = tables[tables_page["SECTOR_VOLUME"][0]][0]
+    table_segment_volume = tables[tables_page["SEGMENT_VOLUME"][0]][0]
+    tables_assets_volume = [tables[p][0] for p in tables_page["ASSET_CAPITALIZATION"]]
+    tables_assets_central_mkt_mtd = [tables[p][0] for p in tables_page["ASSET_CENTRAL_MKT_VOLUME"]]
+    table_assets_block_mkt_mtd = tables[tables_page["ASSET_BLOCK_MKT_VOLUME"][0]][0]
 
     data = {
-        "masi": process_masi_prices(table_masi),
-        "masi20": process_masi_prices(table_masi20),
-        "index_prices": process_index_prices(table_index_prices),
-        "index_hlc": process_index_hlc(table_index_hlc),
+        "masi_price": process_masi_prices(table_masi),
+        "masi20_price": process_masi_prices(table_masi20),
+        "index_ohlc": process_index_ohlc(table_index_ohlc),
         "sector_volume": process_sector_volume(table_sector_volume),
-        "assets_volume": process_assets_volume(tables_assets_volume),
-        "assets_hlc": process_assets_hlc(tables_assets_hlc),
-        "assets_central_market_mtd": process_assets_central_mkt(tables_assets_central_mkt_mtd),
-        "assets_central_market_ytd": process_assets_central_mkt(tables_assets_central_mkt_ytd),
-        "assets_institutional_market_mtd": process_assets_institutional_mkt(
-            table_assets_institutional_mkt_mtd
-        ),
-        "assets_institutional_market_ytd": process_assets_institutional_mkt(
-            table_assets_institutional_mkt_ytd
-        ),
+        "segment_volume": process_segment_volume(table_segment_volume),
+        "assets_capitalization": process_assets_capitalization(tables_assets_volume),
+        "assets_central_volume": process_assets_central_mkt(tables_assets_central_mkt_mtd),
+        "assets_block_volume": process_assets_block_mkt(table_assets_block_mkt_mtd),
     }
 
-    out_dir = PROCESSED_DIR / pdf_path.stem
+    out_dir = DATA_PATH / "processed" / pdf_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
     for filename, df in data.items():
         df.to_csv(out_dir / f"{filename}.csv", index=False)
 
-
 def main() -> None:
-    if not RAW_DIR.is_dir():
+    raw_dir = DATA_PATH / "raw"
+    processed_dir = DATA_PATH / "processed"
+
+    if not raw_dir.is_dir():
         return
 
-    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    for pdf_path in sorted(RAW_DIR.glob("*.pdf")):
-        out_dir = PROCESSED_DIR / pdf_path.stem
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    for pdf_path in sorted(raw_dir.glob("*.pdf")):
+        out_dir = processed_dir / pdf_path.stem
         if out_dir.exists():
             continue
         extract_one_pdf(pdf_path)
-
 
 if __name__ == "__main__":
     main()
