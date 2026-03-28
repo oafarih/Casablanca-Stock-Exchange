@@ -196,7 +196,7 @@ def process_segment_volume(table: pd.DataFrame) -> pd.DataFrame:
             df[col] = clean_numeric_series(df[col], dash_replacement="0")
     return df
 
-def process_assets_capitalization(tables: list[pd.DataFrame]) -> pd.DataFrame:
+def process_asset_capitalization(tables: list[pd.DataFrame]) -> pd.DataFrame:
     df = pd.concat(
         [
             check_columns(table, "Secteur / Instrument")
@@ -235,7 +235,7 @@ def process_assets_capitalization(tables: list[pd.DataFrame]) -> pd.DataFrame:
             df[col] = clean_numeric_series(df[col], dash_replacement="0")
     return df
 
-def process_assets_central_mkt(tables: list[pd.DataFrame]) -> pd.DataFrame:
+def process_asset_central_mkt(tables: list[pd.DataFrame]) -> pd.DataFrame:
     dfs = []
     for t in tables:
         table = t.copy()
@@ -252,7 +252,7 @@ def process_assets_central_mkt(tables: list[pd.DataFrame]) -> pd.DataFrame:
             df[col] = clean_numeric_series(df[col])
     return df
 
-def process_assets_block_mkt(table: pd.DataFrame) -> pd.DataFrame:
+def process_asset_block_mkt(table: pd.DataFrame) -> pd.DataFrame:
     df = table.copy()
     df = check_columns(df, "Classe / Instrument").dropna(axis=1, how="all")
     df = df[df["Classe / Instrument"].isin(ASSETS)]
@@ -281,9 +281,9 @@ def extract_one_pdf(pdf_path: Path) -> None:
         "index_ohlc": process_index_ohlc(table_index_ohlc),
         "sector_volume": process_sector_volume(table_sector_volume),
         "segment_volume": process_segment_volume(table_segment_volume),
-        "assets_capitalization": process_assets_capitalization(tables_assets_volume),
-        "assets_central_volume": process_assets_central_mkt(tables_assets_central_mkt_mtd),
-        "assets_block_volume": process_assets_block_mkt(table_assets_block_mkt_mtd),
+        "asset_capitalization": process_asset_capitalization(tables_assets_volume),
+        "asset_central_volume": process_asset_central_mkt(tables_assets_central_mkt_mtd),
+        "asset_block_volume": process_asset_block_mkt(table_assets_block_mkt_mtd),
     }
 
     out_dir = DATA_PATH / "processed" / pdf_path.stem
