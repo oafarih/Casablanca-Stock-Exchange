@@ -80,34 +80,13 @@ FR_MONTHS_MAP = {
 }
 DATA_PATH = Path(__file__).resolve().parent / "data"
 
-def get_text(pdf_path: Path) -> dict[int, str]:
-    content: dict[int, str] = {}
+def get_tables_and_text(pdf_path: Path) -> tuple[dict[int, list[pd.DataFrame]], dict[int, str]]:
+    tables: dict[int, list[pd.DataFrame]] = {}
+    text:   dict[int, str]                = {}
     with pdfplumber.open(pdf_path) as pdf:
         for i, page in enumerate(pdf.pages):
-            page_text = page.extract_text() or ""
-            content[i] = page_text
-    return content
-
-def get_table_pages(pdf_path: Path, titles: dict[str, list[str]]) -> dict[str, list[int]]:
-    content = get_text(pdf_path)
-    table_pages: dict[str, list[int]] = {}
-    for page_num, page_content in content.items():
-        norm_content = page_content.lower().replace(" ", "").replace("-", "")
-        for table_name in titles.keys():
-            table_titles = titles[table_name]
-            if table_name not in table_pages.keys():
-                table_pages[table_name] = []
-            for title in table_titles:
-                norm_title = title.lower().replace(" ", "").replace("-", "")
-                if norm_title in norm_content:
-                    table_pages[table_name].append(page_num+1)
-    return table_pages
-
-def get_tables(pdf_path: Path) -> dict[int, list[pd.DataFrame]]:
-    tables: dict[int, list[pd.DataFrame]] = {}
-    with pdfplumber.open(pdf_path) as pdf:
-        for i, page in enumerate(pdf.pages, start=1):
             page_tables = page.extract_tables()
+            text[i] = page.extract_text() or ""
             if not page_tables:
                 continue
             dfs: list[pd.DataFrame] = []
@@ -118,7 +97,22 @@ def get_tables(pdf_path: Path) -> dict[int, list[pd.DataFrame]]:
                     dfs.append(df)
             if dfs:
                 tables[i] = dfs
-    return tables
+    return tables, text
+
+def get_table_pages(content: dict[int, str], titles: dict[str, list[str]]) -> dict[str, list[int]]:
+    table_pages: dict[str, list[int]] = {}
+    for page_num, page_content in content.items():
+        norm_content = page_content.lower().replace(" ", "").replace("-", "")
+        for table_name in titles.keys():
+            table_titles = titles[table_name]
+            if table_name not in table_pages.keys():
+                table_pages[table_name] = []
+            for title in table_titles:
+                norm_title = title.lower().replace(" ", "").replace("-", "")
+                if norm_title in norm_content:
+                    table_pages[table_name].append(page_num)
+                    break
+    return table_pages
 
 def check_columns(df: pd.DataFrame, column_name: str) -> pd.DataFrame:
     if df.columns[0] != column_name:
@@ -269,8 +263,8 @@ def process_assets_block_mkt(table: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def extract_one_pdf(pdf_path: Path) -> None:
-    tables = get_tables(pdf_path)
-    tables_page = get_table_pages(pdf_path, TABLE_TITLES)
+    tables, text = get_tables_and_text(pdf_path)
+    tables_page = get_table_pages(text, TABLE_TITLES)
 
     table_masi = tables[tables_page["MASI_PRICE"][0]][0]
     table_masi20 = tables[tables_page["MASI_PRICE"][0]][1]
