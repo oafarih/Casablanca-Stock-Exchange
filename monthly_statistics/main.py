@@ -131,7 +131,7 @@ def clean_numeric_series(
         cleaned = cleaned.replace("", np.nan)
     if dash_replacement is not None:
         cleaned = cleaned.replace("-", dash_replacement)
-    return cleaned.astype(float)
+    return pd.to_numeric(cleaned, errors='coerce') 
 
 def process_masi_prices(table: pd.DataFrame) -> pd.DataFrame:
     df = table.copy()

@@ -112,7 +112,7 @@ def clean_numeric_series(
         cleaned = cleaned.replace("", np.nan)
     if dash_replacement is not None:
         cleaned = cleaned.replace("-", dash_replacement)
-    return cleaned.astype(float)
+    return pd.to_numeric(cleaned, errors='coerce') 
 
 def process_assets_ohlc(text: str) -> pd.DataFrame:
     rows = []
