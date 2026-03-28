@@ -3,3 +3,4 @@ numpy==2.4.3
 pdfplumber==0.11.9
 requests==2.33.0
 urllib3==2.6.3
+#uv pip install --upgrade --no-cache-dir git+https://github.com/rongardF/tvdatafeed.git
