@@ -31,6 +31,12 @@ INDEXES = [
     'MASI SOCIETE DE FINANCEMENT ET AUTRES ACTIVITES FINA', 'MASI SOCIETES DE PORTEFEUILLES - HOLDINGS',
     'MASI SOCIETES DE PLACEMENT IMMOBILIER', 'MASI TELECOMMUNICATIONS', 'MASI TRANSPORT'
 ]
+SECTORS_ABREVIATION = [
+    'AGR', 'ASS', 'BAN', 'BMC', 'BOI', 'CHI',
+    'DIS', 'ELC', 'IAG', 'IBE', 'IMM', 'LH',
+    'LSI', 'MIN', 'PEG', 'PHA', 'SAN', 'SDT',
+    'SFA', 'SP', 'SPH', 'SPI', 'TCO', 'TRP'
+]
 TABLE_TITLES = {
     "ASSET_OHLC": [
         "marche principal - actions\n",
@@ -114,7 +120,17 @@ def clean_numeric_series(
         cleaned = cleaned.replace("-", dash_replacement)
     return pd.to_numeric(cleaned, errors='coerce') 
 
-def process_assets_ohlc(text: str) -> pd.DataFrame:
+def extract_capital_sector_par(line: str) -> tuple[str | None, str | None, str | None]:
+    tokens = line.split()
+    for i, tok in enumerate(tokens):
+        if tok in SECTORS_ABREVIATION and i > 0:
+            sector = tok
+            par_value = tokens[i - 1]
+            capital = ''.join(tokens[:i - 1])
+            return capital, sector, par_value
+    return None, None, None
+
+def process_asset_ohlc(text: str) -> pd.DataFrame:
     rows = []
     for line in text.split('\n'):
         isin_match = re.search(r'MA000001\d{4}', line)
@@ -122,6 +138,8 @@ def process_assets_ohlc(text: str) -> pd.DataFrame:
             continue
 
         isin = isin_match.group()
+        capital, sector, par_value = extract_capital_sector_par(line)
+
         tokens = format_numbers(line[isin_match.end():].strip().split())
 
         desig_tokens = []
@@ -141,28 +159,29 @@ def process_assets_ohlc(text: str) -> pd.DataFrame:
             price_tokens.append(tok)
 
         designation = ' '.join(desig_tokens)
-        row = [isin, designation] + price_tokens
+        row = [isin, designation, capital, sector, par_value] + price_tokens
         rows.append(row)
+
+    if not rows:
+        return pd.DataFrame(columns=["ISIN", "Asset", "Number_of_Shares", "Sector_Abreviation", "Par_Value", "Open", "Close", "High", "Low"])
 
     max_len = max(len(r) for r in rows)
     rows = [r + [None] * (max_len - len(r)) for r in rows]
 
-    col_names = [
-        "ISIN",
-        "Asset",
-        "Open",
-        "Close",
-        "High",
-        "Low"
-    ]
+    col_names = ["ISIN", "Asset", "Number_of_Shares", "Sector_Abreviation", "Par_Value", "Open", "Close", "High", "Low"]
     df = pd.DataFrame(rows, columns=col_names)
     df = df.loc[df["Asset"].isin(ASSETS)]
+
     for col in col_names:
-        if col not in ["ISIN", "Asset"]:
+        if col not in ["ISIN", "Asset", "Sector_Abreviation"]:
             df[col] = clean_numeric_series(df[col], dash_replacement=np.nan)
+
     cols_to_fill = ["Open", "High", "Low"]
     for col in cols_to_fill:
         df[col] = df[col].fillna(df["Close"])
+
+    df["Number_of_Shares"] = df["Number_of_Shares"].astype(int)
+    df["Par_Value"] = df["Par_Value"].astype(int)
 
     return df
 
@@ -203,7 +222,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
             df[col] = clean_numeric_series(df[col])
     return df
 
-def process_indexes_close(text: str) -> pd.DataFrame:
+def process_index_close(text: str) -> pd.DataFrame:
     rows = []
     for line in text.split('\n'):
         if not line.strip().startswith('MASI'):
@@ -241,9 +260,9 @@ def extract_one_pdf(pdf_path: Path) -> None:
     text_asset_transactions = "".join([text[p] for p in tables_page["ASSET_TRANSACTIONS"]])
     text_index_close = "".join([text[p] for p in tables_page["INDEX_PRICE"]])
 
-    df_asset_ohlc = process_assets_ohlc(text_asset_ohlc)
+    df_asset_ohlc = process_asset_ohlc(text_asset_ohlc)
     df_asset_transactions = process_asset_transactions(text_asset_transactions)
-    df_index_close = process_indexes_close(text_index_close)
+    df_index_close = process_index_close(text_index_close)
 
     date = pd.to_datetime(pdf_path.stem.split("_")[0])
     df_asset_ohlc["Date"] = date
