@@ -72,7 +72,10 @@ def main():
         if symbol_path.exists():
             old_df = pd.read_csv(symbol_path)
             old_df['Time'] = pd.to_datetime(old_df['Time']).dt.date
-            new_df = tv_get_hist(tv, symbol=symbol, exchange=exchange, interval=Interval.in_daily, n_bars=100)
+            latest_date = old_df['Time'].max()
+            today = pd.to_datetime('today').date()
+            n_bars = max((today - latest_date).days, 1)
+            new_df = tv_get_hist(tv, symbol=symbol, exchange=exchange, interval=Interval.in_daily, n_bars=n_bars)
             if new_df is None or new_df.empty:
                 print(f"Failed to retrieve data for {symbol} after several retries. Skipping.")
                 continue
