@@ -168,7 +168,7 @@ def process_sector_volume(table: pd.DataFrame) -> pd.DataFrame:
         "Number_of_Assets",
         "Central_MAD",
         "Central_Shares",
-        "Blockt_MAD",
+        "Block_MAD",
         "Block_Shares",
         "Market_Capitalization",
     ]

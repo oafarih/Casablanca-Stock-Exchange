@@ -1,4 +1,4 @@
-Sector,Number_of_Assets,Central_MAD,Central_Shares,Blockt_MAD,Block_Shares,Market_Capitalization
+Sector,Number_of_Assets,Central_MAD,Central_Shares,Block_MAD,Block_Shares,Market_Capitalization
 Agroalimentaire et Production,6,203464418,968411,0.0,0,32100840884.4
 Assurances,5,102244665,394674,0.0,0,34839897152.25
 Banques,7,1342042442,3672491,0.0,0,253610395780.5
