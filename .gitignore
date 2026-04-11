@@ -14,3 +14,6 @@ uv.lock
 # Notebook files
 *.ipynb
 *.ipynb_checkpoints
+
+# Data
+data/
