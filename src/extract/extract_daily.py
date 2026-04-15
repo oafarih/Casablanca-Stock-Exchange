@@ -1,11 +1,10 @@
 import re
-from pathlib import Path
 
 import pandas as pd
 import numpy as np
 import pdfplumber
 
-from src.constants import DATA_PATH, ASSETS, INDEXES, SECTORS_ABREVIATION, TABLE_TITLES_DAILY
+from src.constants import Path, DATA_PATH, ASSETS, INDEXES, SECTORS_ABREVIATION, TABLE_TITLES_DAILY
 
 def get_text(pdf_path: Path) -> dict[int, str]:
     text: dict[int, str] = {}

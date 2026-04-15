@@ -1,5 +1,4 @@
 import time
-from pathlib import Path
 
 import pandas as pd
 from tvDatafeed import TvDatafeed, Interval

@@ -1,12 +1,11 @@
 import time
-from pathlib import Path
 from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
 
 import requests
 import urllib3
 
-from src.constants import DATA_PATH, DELAY_CSE, HEADERS_CSE
+from src.constants import Path, DATA_PATH, DELAY_CSE, HEADERS_CSE
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
