@@ -4,4 +4,5 @@ pdfplumber==0.11.9
 requests==2.33.0
 urllib3==2.6.3
 matplotlib==3.10.8
+seaborn==0.13.2
 #uv pip install --upgrade --no-cache-dir git+https://github.com/rongardF/tvdatafeed.git
