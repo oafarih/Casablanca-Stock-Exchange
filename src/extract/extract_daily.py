@@ -265,7 +265,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         )
  
     df = pd.DataFrame(rows)
- 
+    df = df.loc[df["Asset"].isin(ASSETS)]
     df["Price"] = pd.to_numeric(df["Price"], errors="coerce")
     df["Quantity"] = pd.to_numeric(df["Quantity"], errors="coerce")
     df["Quantity_MAD"] = pd.to_numeric(df["Quantity_MAD"], errors="coerce")
