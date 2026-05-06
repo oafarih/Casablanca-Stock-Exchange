@@ -62,8 +62,10 @@ def main():
     df_info = pd.read_csv(data_path / "info.csv")
 
     for info in df_info.to_dict(orient='records'):
-        exchange, symbol, type_, asset = info.values()
-        print(asset)
+        exchange = info["Exchange"]
+        symbol = info["Symbol"]
+        type_ = info["Type"]
+        print(info["Asset"])
         if type_ == 'Stock':
             symbol_path = stock_path / f'{symbol}.csv'
         elif type_ == 'Index':

@@ -14,7 +14,7 @@ def download_file(url: str, filepath: Path, session: requests.Session) -> bool:
         resp = session.get(url, headers=HEADERS_CSE, verify=False, timeout=30, stream=False)
         content_type = resp.headers.get("Content-Type", "")
         if "application/json" in content_type or resp.content.strip().startswith(b"{"):
-            print(f"Doesn't exists: {filepath.name}")
+            print(f"Doesn't exist: {filepath.name}")
             return False
         resp.raise_for_status()
 
@@ -129,7 +129,7 @@ def main(timeframe: str):
     session = requests.Session()
 
     if timeframe == "daily":
-        start_date = date.today().replace(day=1)
+        start_date = date.today().replace(day=20) - relativedelta(months=1) # date(2020, 1, 1)
         download_path = data_path / timeframe
         
         scrape_daily(
@@ -138,7 +138,7 @@ def main(timeframe: str):
             session=session
         )
     elif timeframe == "monthly":
-        start_month = date.today().replace(day=1) - relativedelta(months=1)
+        start_month = date.today().replace(day=1) - relativedelta(months=1) # date(2020, 1, 1)
         download_path = data_path / timeframe
         
         scrape_monthly(

@@ -13,6 +13,55 @@ HEADERS_CSE = {
         "Chrome/120.0.0.0 Safari/537.36"
     )
 }
+WEBSOCKET_INTERCEPT = """
+window.__wsMessages = [];
+window.__wsRaw = [];
+
+const OrigWebSocket = window.WebSocket;
+window.WebSocket = function(url, protocols) {
+    const ws = protocols ? new OrigWebSocket(url, protocols) : new OrigWebSocket(url);
+
+    console.log('[WS] Opened:', url);
+    window.__wsRaw.push({type: 'open', url: url});
+
+    ws.addEventListener('message', function(event) {
+        const data = event.data;
+        window.__wsRaw.push({type: 'message', size: data.length, preview: data.slice(0, 300)});
+
+        const parts = data.split('~m~');
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i];
+            if (part.startsWith('{') || part.startsWith('[')) {
+                try {
+                    const parsed = JSON.parse(part);
+                    const str = JSON.stringify(parsed);
+                    if (
+                        str.includes('revenue') ||
+                        str.includes('net_income') ||
+                        str.includes('total_assets') ||
+                        str.includes('cash_flow') ||
+                        str.includes('gross_profit') ||
+                        str.includes('earnings') ||
+                        str.includes('series') ||
+                        str.includes('financial') ||
+                        str.includes('period') ||
+                        (parsed.m && parsed.p)
+                    ) {
+                        window.__wsMessages.push({
+                            url: url,
+                            method: parsed.m || null,
+                            data: parsed
+                        });
+                    }
+                } catch(e) {}
+            }
+        }
+    });
+
+    return ws;
+};
+window.WebSocket.prototype = OrigWebSocket.prototype;
+"""
 # Exracting
 ASSETS = [
     'AFMA', 'AFRIC INDUSTRIES SA', 'AFRIQUIA GAZ', 'AGMA', 'AKDITAL', 'ALLIANCES',
@@ -51,7 +100,7 @@ SECTORS = [
     "Sociétés de financement et Autres Activités Financières", "Sociétés de placement immobilier",
     "Sociétés de Portefeuilles / Holdings", "Sylviculture et Papier", "Télécommunications", "Transport"
 ]
-SECTORS_ABREVIATION = [
+SECTORS_ABBREVIATION = [
     'AGR', 'ASS', 'BAN', 'BMC', 'BOI', 'CHI',
     'DIS', 'ELC', 'IAG', 'IBE', 'IMM', 'LH',
     'LSI', 'MIN', 'PEG', 'PHA', 'SAN', 'SDT',

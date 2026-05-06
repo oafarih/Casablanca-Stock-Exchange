@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 import pdfplumber
 
-from src.constants import Path, DATA_PATH, ASSETS, INDEXES, SECTORS_ABREVIATION, TABLE_TITLES_DAILY
+from src.constants import Path, DATA_PATH, ASSETS, INDEXES, SECTORS_ABBREVIATION, TABLE_TITLES_DAILY
 
 def get_text(pdf_path: Path) -> dict[int, str]:
     text: dict[int, str] = {}
@@ -177,7 +177,7 @@ def clean_numeric_series(
 def extract_capital_sector_par(line: str) -> tuple[str | None, str | None, str | None]:
     tokens = line.split()
     for i, tok in enumerate(tokens):
-        if tok in SECTORS_ABREVIATION and i > 0:
+        if tok in SECTORS_ABBREVIATION and i > 0:
             sector = tok
             par_value = tokens[i - 1]
             capital = ''.join(tokens[:i - 1])
@@ -217,17 +217,17 @@ def process_asset_ohlc(text: str) -> pd.DataFrame:
         rows.append(row)
 
     if not rows:
-        return pd.DataFrame(columns=["ISIN", "Asset", "Number_of_Shares", "Sector_Abreviation", "Par_Value", "Open", "Close", "High", "Low"])
+        return pd.DataFrame(columns=["ISIN", "Asset", "Number_of_Shares", "Sector_Abbreviation", "Par_Value", "Open", "Close", "High", "Low"])
 
     max_len = max(len(r) for r in rows)
     rows = [r + [None] * (max_len - len(r)) for r in rows]
 
-    col_names = ["ISIN", "Asset", "Number_of_Shares", "Sector_Abreviation", "Par_Value", "Open", "Close", "High", "Low"]
+    col_names = ["ISIN", "Asset", "Number_of_Shares", "Sector_Abbreviation", "Par_Value", "Open", "Close", "High", "Low"]
     df = pd.DataFrame(rows, columns=col_names)
     df = df.loc[df["Asset"].isin(ASSETS)]
 
     for col in col_names:
-        if col not in ["ISIN", "Asset", "Sector_Abreviation"]:
+        if col not in ["ISIN", "Asset", "Sector_Abbreviation"]:
             df[col] = clean_numeric_series(df[col], dash_replacement=np.nan)
 
     cols_to_fill = ["Open", "High", "Low"]
@@ -247,7 +247,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         line = line.strip()
         if not line:
             continue
-        if 'DROITS' in line or 'TRANSFERTS' in line:
+        if any(title in line for title in ["MARCHE DE BLOCS", "DROITS", "TRANSFERTS"]):
             break
  
         result = format_transactions_numbers(line)
