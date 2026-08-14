@@ -11,7 +11,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 def download_file(url: str, filepath: Path, session: requests.Session) -> bool:
     try:
-        resp = session.get(url, headers=HEADERS_CSE, verify=False, timeout=30, stream=False)
+        resp = session.get(url, headers=HEADERS_CSE, verify=False, timeout=10, stream=False)
         content_type = resp.headers.get("Content-Type", "")
         if "application/json" in content_type or resp.content.strip().startswith(b"{"):
             print(f"Doesn't exist: {filepath.name}")
@@ -35,13 +35,19 @@ def download_file(url: str, filepath: Path, session: requests.Session) -> bool:
 def daily_urls(d: date) -> list:
     """All known URL patterns to try for a given date."""
     datestr = d.strftime('%Y%m%d')
+    year_month = d.strftime('%Y-%m')
     return [
-        # Pattern 1 - standard (most reports)
-        f"https://media.casablanca-bourse.com/sites/default/files/"
-        f"es-auto-upload/fr/BCFR_{datestr}.pdf",
-        # Pattern 2 - legacy path
-        f"https://media.casablanca-bourse.com/sites/default/files/"
-        f"BourseWeb/Edition_rapport_BI/Bulletin/FR/BCFR_{datestr}.pdf",
+        f"https://www.casablanca-bourse.com/sites/default/files/"
+        f"bulletins/{year_month}/fr/BCFR_{datestr}.pdf",
+
+        #f"https://media.casablanca-bourse.com/sites/default/files/"
+        #f"es-auto-upload/fr/BCFR_{datestr}.pdf",
+
+        #f"https://media.casablanca-bourse.com/sites/default/files/"
+        #f"BourseWeb/Edition_rapport_BI/Bulletin/FR/BCFR_{datestr}.pdf",
+
+        #f"https://media.casablanca-bourse.com/sites/default/files/"
+        #f"{year_month}/bcfr_{datestr}.pdf",
     ]
 
 def monthly_urls(report_month: date, publish_month: date) -> list:
@@ -50,16 +56,18 @@ def monthly_urls(report_month: date, publish_month: date) -> list:
     y = report_month.year
     pub = publish_month.strftime('%Y-%m')
     return [
-        # Pattern 1 - standard (most reports)
-        f"https://media.casablanca-bourse.com/sites/default/files/"
-        f"{pub}/rapport_mensuel_{m}_{y}.pdf",
-        # Pattern 2 - zero-padded month (e.g. Jan/Feb 2025)
-        f"https://media.casablanca-bourse.com/sites/default/files/"
-        f"{pub}/rapport_mensuel_{m:02d}_{y}.pdf",
-        # Pattern 3 - legacy path, no publish month folder (e.g. Jan 2023)
-        f"https://media.casablanca-bourse.com/sites/default/files/"
-        f"BourseWeb/Edition_rapport_BI/statistiques/Mensuel/"
-        f"Rapport%20Mensuel_{m}_{y}.pdf",
+        f"https://www.casablanca-bourse.com/sites/default/files/"
+        f"editionstatistique/{pub}/rapport-mensuel_{m}_{y}.pdf"
+
+        #f"https://media.casablanca-bourse.com/sites/default/files/"
+        #f"{pub}/rapport_mensuel_{m}_{y}.pdf",
+
+        #f"https://media.casablanca-bourse.com/sites/default/files/"
+        #f"{pub}/rapport_mensuel_{m:02d}_{y}.pdf",
+
+        #f"https://media.casablanca-bourse.com/sites/default/files/"
+        #f"BourseWeb/Edition_rapport_BI/statistiques/Mensuel/"
+        #f"Rapport%20Mensuel_{m}_{y}.pdf",
     ]
 
 def scrape_daily(start_date: date, download_path: Path, session: requests.Session) -> None:
@@ -129,7 +137,7 @@ def main(timeframe: str):
     session = requests.Session()
 
     if timeframe == "daily":
-        start_date = date.today().replace(day=20) - relativedelta(months=1) # date(2020, 1, 1)
+        start_date = date.today().replace(day=20) - relativedelta(months=1) # date(2016, 8, 1)
         download_path = data_path / timeframe
         
         scrape_daily(

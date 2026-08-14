@@ -15,20 +15,7 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
-from src.constants import DATA_PATH
-
-BASE_URL = "https://boursenews.ma"
-LIST_URL = "https://boursenews.ma/articles/marches/{page}"
-
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
-}
-
+from src.constants import DATA_PATH, HEADERS_BOURSE_NEWS
 
 def normalize_url(url: str) -> str:
     if not url:
@@ -38,10 +25,8 @@ def normalize_url(url: str) -> str:
         u = u[:-1]
     return u
 
-
 def existing_urls_from_articles(articles: list[dict]) -> set[str]:
     return {normalize_url(a["url"]) for a in articles if a.get("url")}
-
 
 def load_articles_json(path: Path) -> list[dict]:
     if not path.exists():
@@ -52,9 +37,12 @@ def load_articles_json(path: Path) -> list[dict]:
         return []
     return data if isinstance(data, list) else []
 
-
 def get_total_pages(session: requests.Session) -> int:
-    r = session.get(LIST_URL.format(page=1), headers=HEADERS, timeout=15)
+    r = session.get(
+        "https://boursenews.ma/articles/marches/{page}".format(page=1),
+        headers=HEADERS_BOURSE_NEWS,
+        timeout=15
+    )
     r.encoding = "utf-8"
     soup = BeautifulSoup(r.text, "html.parser")
     pag = soup.find("ul", class_="pagination")
@@ -67,7 +55,6 @@ def get_total_pages(session: requests.Session) -> int:
     m = re.search(r"/(\d+)$", last_link.get("href", "") or "")
     return int(m.group(1)) if m else 1
 
-
 def parse_listing_page(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     results: list[dict] = []
@@ -78,7 +65,7 @@ def parse_listing_page(html: str) -> list[dict]:
             continue
 
         href = link_tag["href"]
-        url = href if href.startswith("http") else BASE_URL + href
+        url = href if href.startswith("http") else "https://boursenews.ma" + href
 
         span = link_tag.find("span")
         date_raw = ""
@@ -109,7 +96,6 @@ def parse_listing_page(html: str) -> list[dict]:
         )
 
     return results
-
 
 def parse_article(html: str, url: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
@@ -147,7 +133,7 @@ def parse_article(html: str, url: str) -> dict:
         img = img_col.find("img")
         if img:
             src = img.get("src", "")
-            image_url = src if src.startswith("http") else BASE_URL + src
+            image_url = src if src.startswith("http") else "https://boursenews.ma" + src
 
     body = ""
     detail = main_col.find("div", class_="article_detail_description") if main_col else None
@@ -174,7 +160,6 @@ def parse_article(html: str, url: str) -> dict:
         "tags": tags,
     }
 
-
 def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
     """Single flat record: article page fields + listing-index fields."""
     if not listing:
@@ -186,16 +171,15 @@ def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
     out["excerpt_listing"] = listing.get("excerpt", "")
     return out
 
-
 def fetch_listing_candidates(
-    session: requests.Session,
-    *,
-    start_page: int,
-    last_page: int,
-    skip_urls: set[str],
-    max_new: int | None,
-    delay: float,
-) -> list[dict]:
+        session: requests.Session,
+        *,
+        start_page: int,
+        last_page: int,
+        skip_urls: set[str],
+        max_new: int | None,
+        delay: float,
+    ) -> list[dict]:
     """
     Walk listing pages [start_page, last_page], return listing rows whose URL is not in skip_urls.
 
@@ -208,10 +192,10 @@ def fetch_listing_candidates(
         if max_new is not None and len(candidates) >= max_new:
             break
 
-        url = LIST_URL.format(page=page_num)
+        url = "https://boursenews.ma/articles/marches/{page}".format(page=page_num)
         print(f"[listing {idx}] page {page_num} … ", end="", flush=True)
         try:
-            r = session.get(url, headers=HEADERS, timeout=15)
+            r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
             r.encoding = "utf-8"
             r.raise_for_status()
         except requests.RequestException as exc:
@@ -236,12 +220,11 @@ def fetch_listing_candidates(
 
     return candidates
 
-
 def scrape_full_for_listings(
-    session: requests.Session,
-    listings: list[dict],
-    delay: float,
-) -> list[dict]:
+        session: requests.Session,
+        listings: list[dict],
+        delay: float,
+    ) -> list[dict]:
     results: list[dict] = []
     total = len(listings)
 
@@ -249,7 +232,7 @@ def scrape_full_for_listings(
         url = row["url"]
         print(f"[article {i}/{total}] {url} … ", end="", flush=True)
         try:
-            r = session.get(url, headers=HEADERS, timeout=15)
+            r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
             r.encoding = "utf-8"
             r.raise_for_status()
         except requests.RequestException as exc:
@@ -271,11 +254,9 @@ def scrape_full_for_listings(
 
     return results
 
-
 def save_json(items: list[dict], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
-
 
 def merge_saved_with_new(existing: list[dict], fetched: list[dict]) -> list[dict]:
     """Put newly fetched articles first; drop duplicates from existing by URL."""
@@ -283,17 +264,16 @@ def merge_saved_with_new(existing: list[dict], fetched: list[dict]) -> list[dict
     rest = [a for a in existing if normalize_url(a.get("url", "")) not in new_urls]
     return fetched + rest
 
-
 def run(
-    output: Path,
-    *,
-    scrape_all_pages: bool,
-    max_new_articles: int | None,
-    start_page: int,
-    end_page: int | None,
-    listing_delay: float,
-    article_delay: float,
-) -> None:
+        output: Path,
+        *,
+        scrape_all_pages: bool,
+        max_new_articles: int | None,
+        start_page: int,
+        end_page: int | None,
+        listing_delay: float,
+        article_delay: float,
+    ) -> None:
     if output.suffix.lower() != ".json":
         raise ValueError(f"output must be a .json path, got: {output}")
     existing = load_articles_json(output)
@@ -332,13 +312,12 @@ def run(
 
     print(f"\nSaved {len(merged)} total ({len(fetched)} new this run) -> {output}")
 
-
 if __name__ == "__main__":
     OUTPUT = DATA_PATH / "raw" / "news" / "boursenews.json"
     SCRAPE_ALL = False
-    MAX_NEW_ARTICLES = 50
+    MAX_NEW_ARTICLES = 100
     START_PAGE = 1
-    END_PAGE = 5
+    END_PAGE = 10
     LISTING_DELAY = 1.0
     ARTICLE_DELAY = 1.0
 

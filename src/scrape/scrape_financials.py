@@ -10,7 +10,7 @@ from webdriver_manager.chrome import ChromeDriverManager
 from src.constants import DATA_PATH, WEBSOCKET_INTERCEPT
 
 def get_symbols() -> list[str]:
-    info_path = DATA_PATH / "ohlcv" / "info.csv"
+    info_path = DATA_PATH / "raw" / "ohlcv" / "info.csv"
     df_info = pd.read_csv(info_path)
     df_info = df_info.loc[df_info["Type"] == "Stock"]
     df_info["Exchange-Symbol"] = df_info["Exchange"] + "-" + df_info["Symbol"]
@@ -49,10 +49,7 @@ def get_financials(driver, symbol: str) -> list:
             messages = data.get("financial_data", [])
         return messages
 
-    url = (
-        f"https://www.tradingview.com/symbols/"
-        f"{symbol}/financials-income-statement/"
-    )
+    url = f"https://www.tradingview.com/symbols/{symbol}"
     print(f"-> Loading: {url}")
 
     driver.execute_cdp_cmd(

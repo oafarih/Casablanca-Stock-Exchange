@@ -44,7 +44,7 @@ def tv_get_hist(
     return None
 
 def main():
-    data_path = DATA_PATH / "ohlcv"
+    data_path = DATA_PATH / "raw" / "ohlcv"
     col_rename = {
         'datetime': 'Time',
         'open': 'Open',
