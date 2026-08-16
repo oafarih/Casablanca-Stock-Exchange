@@ -129,9 +129,10 @@ class ProcessPrices:
             df.loc[mask, "Number_of_Shares"] = ev["New_Shares"]
         return df
 
-    def _process_bonus_share_events(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _process_bonus_share_events(self, df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         bonus_events = self._detect_bonus_share_events(df)
-        return self._backdate_bonus_share_counts(df, bonus_events)
+        df = self._backdate_bonus_share_counts(df, bonus_events)
+        return df, bonus_events
 
     # ---------- corporate event detection & classification ----------
 
@@ -255,17 +256,24 @@ class ProcessPrices:
         df = pd.concat([df_changed, df_unchanged], ignore_index=True)
         return df.drop(columns=["Par_Value"])
  
-    def _normalize_by_number_of_shares(self, df: pd.DataFrame) -> pd.DataFrame:
-        df = df.sort_values(["Asset", "Date"]).copy()
+    def _normalize_by_number_of_shares(self, df: pd.DataFrame, bonus_events: pd.DataFrame) -> pd.DataFrame:
+        bonus_assets = list(bonus_events["Asset"].unique()) if not bonus_events.empty else list()
+        if not bonus_assets:
+            return df.drop(columns=["Number_of_Shares"])
  
+        df = df.sort_values(["Asset", "Date"]).copy()
         latest_date = df["Date"].max()
         current_shares = df.loc[
             df["Date"] == latest_date, ["Asset", "Number_of_Shares"]
         ].rename(columns={"Number_of_Shares": "Current_Number_of_Shares"})
         df = df.merge(current_shares, on="Asset", how="left")
- 
+
         for col in ["Open", "High", "Low", "Close", "Best Bid", "Best Offer"]:
-            df[col] = df[col] * df["Number_of_Shares"] / df["Current_Number_of_Shares"]
+            df.loc[df["Asset"].isin(bonus_assets), col] = (
+                df.loc[df["Asset"].isin(bonus_assets), col]
+                * df.loc[df["Asset"].isin(bonus_assets), "Number_of_Shares"]
+                / df.loc[df["Asset"].isin(bonus_assets), "Current_Number_of_Shares"]
+            )
  
         return df.drop(columns=["Number_of_Shares", "Current_Number_of_Shares"])
     
@@ -304,10 +312,10 @@ class ProcessPrices:
     def get_ohlcv(self) -> pd.DataFrame:
         self._merge_info()
         df = self._merge_prices_and_transactions()
-        df = self._process_bonus_share_events(df)
+        df, bonus_events = self._process_bonus_share_events(df)
         df = self._normalize_by_par_value(df)
         df = self._compute_market_metrics(df)
         df = self._compute_dominance_metrics(df)
-        df = self._normalize_by_number_of_shares(df)
+        df = self._normalize_by_number_of_shares(df, bonus_events)
         df = self._compute_spread_metrics(df)
         return df.sort_values(["Date", "Asset"], ignore_index=True)
