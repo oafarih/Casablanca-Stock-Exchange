@@ -2,12 +2,20 @@ import pandas as pd
 
 from src.constants import DATA_PATH
 
+SPLIT_TOLERANCE = 0.10
+MATERIAL_SHARES_THRESHOLD = 0.15
+
+BONUS_SHARE_DROP_THRESHOLD = -0.10
+BONUS_SHARE_SEARCH_WINDOW = 60
+BONUS_SHARE_RATIO_TOLERANCE = 0.10
+
 class ProcessPrices:
 
     def __init__(self) -> None:
         self.df_info = pd.read_csv(DATA_PATH / "raw" / "ohlcv" / "info.csv")
         self.df_prices = self.get_tables("asset_ohlc")
         self.df_transactions = self.get_tables("asset_transactions")
+        self.df_index = self.get_tables("index_close")
 
     def get_tables(self, name: str) -> pd.DataFrame:
         extracted_path = DATA_PATH / "extracted" / "daily"
@@ -16,25 +24,24 @@ class ProcessPrices:
             tables.append(pd.read_csv(report / f"{name}.csv"))
         return pd.concat(tables, ignore_index=True)
 
-    def get_ohlcv(self) -> pd.DataFrame:
+    # ---------- loading / merging ----------
+
+    def _merge_info(self) -> None:
         self.df_prices["Date"] = pd.to_datetime(self.df_prices["Date"])
         self.df_transactions["Date"] = pd.to_datetime(self.df_transactions["Date"])
-        
+
         self.df_prices = self.df_prices.merge(
             self.df_info[["Asset", "Symbol", "Sector"]],
-            on="Asset",
-            how="left"
+            on="Asset", how="left"
         ).dropna(subset=["Close"])
 
         self.df_transactions = self.df_transactions.merge(
             self.df_info[["Asset", "Symbol", "Sector", "Sector_Abbreviation"]],
-            on="Asset",
-            how="left"
+            on="Asset", how="left"
         ).dropna(subset=["Quantity"])
 
-        df_transactions_agg = self.df_transactions.groupby(
-            ["Asset", "Date"]
-        ).agg({
+    def _aggregate_transactions(self) -> pd.DataFrame:
+        return self.df_transactions.groupby(["Asset", "Date"]).agg({
             "Quantity": "sum",
             "Quantity_MAD": "sum",
             "Number_of_Contracts": "sum",
@@ -46,48 +53,261 @@ class ProcessPrices:
             "Asset": "Price_Discoveries"
         }).reset_index()
 
+    def _merge_prices_and_transactions(self) -> pd.DataFrame:
+        df_transactions_agg = self._aggregate_transactions()
         df = self.df_prices.merge(df_transactions_agg, on=["Asset", "Date"], how="left")
+
         df["Volume"] = df["Volume"].fillna(0).astype(int)
         df["MAD"] = df["MAD"].fillna(0).astype(int)
         df["Transactions"] = df["Transactions"].fillna(0).astype(int)
         df["Price_Discoveries"] = df["Price_Discoveries"].fillna(0).astype(int)
         df["Date"] = pd.to_datetime(df["Date"])
-        
-        df = df[[
+
+        return df[[
             "Asset", "Symbol", "Sector", "Sector_Abbreviation",
             "Date", "Par_Value", "Number_of_Shares",
             "Open", "High", "Low", "Close", "Volume",
+            "Best Bid", "Best Offer",
             "MAD", "Transactions", "Price_Discoveries"
         ]].sort_values("Date", ignore_index=True)
-        
-        current_par_value = df.loc[
-            df["Date"] == df["Date"].max(),
-            ["Asset", "Par_Value"]
-        ].rename(columns={"Par_Value": "Current_Par_Value"})
-        df = df.merge(current_par_value, on="Asset", how="left")
-        
-        for col in ["Open", "High", "Low", "Close"]:
-            df[col] = (df[col] / df["Par_Value"]) * df["Current_Par_Value"]
-        df["Volume"] = (df["Volume"] * df["Par_Value"]) / df["Current_Par_Value"]
-        df["Number_of_Shares"] = (df["Number_of_Shares"] * df["Par_Value"]) / df["Current_Par_Value"]
 
+    # ---------- bonus share (attribution gratuite) detection & backdating ----------
+
+    def _detect_bonus_share_events(self, df: pd.DataFrame) -> pd.DataFrame:
+        df = df.sort_values(["Asset", "Date"]).reset_index(drop=True)
+        changes = df.groupby("Asset")[["Par_Value", "Close", "Number_of_Shares"]].pct_change().fillna(0)
+        changes.columns = ["Par_Value_pct", "Close_pct", "Number_of_Shares_pct"]
+        changes = pd.concat([df[["Asset", "Date"]], changes], axis=1)
+
+        candidates = changes[
+            (changes["Close_pct"] < BONUS_SHARE_DROP_THRESHOLD) &
+            (changes["Par_Value_pct"] == 0) &
+            (changes["Number_of_Shares_pct"] == 0)
+        ]
+
+        results = []
+        for _, row in candidates.iterrows():
+            asset_df = df[df["Asset"] == row["Asset"]].reset_index(drop=True)
+            idx_match = asset_df.index[asset_df["Date"] == row["Date"]]
+            if len(idx_match) == 0:
+                continue
+            idx = idx_match[0]
+
+            implied_share_ratio = 1 / (1 + row["Close_pct"])
+            base_shares = asset_df.loc[idx, "Number_of_Shares"]
+            if base_shares == 0:
+                continue
+
+            window = asset_df.loc[idx + 1: idx + BONUS_SHARE_SEARCH_WINDOW]
+            for _, wrow in window.iterrows():
+                actual_ratio = wrow["Number_of_Shares"] / base_shares
+                if abs(actual_ratio - implied_share_ratio) / implied_share_ratio < BONUS_SHARE_RATIO_TOLERANCE:
+                    results.append({
+                        "Asset": row["Asset"],
+                        "Detachment_Date": row["Date"],
+                        "Share_Update_Date": wrow["Date"],
+                        "Close_pct": row["Close_pct"],
+                        "Implied_Ratio": implied_share_ratio,
+                        "Actual_Ratio": actual_ratio,
+                        "New_Shares": wrow["Number_of_Shares"],
+                    })
+                    break
+
+        return pd.DataFrame(results)
+
+    def _backdate_bonus_share_counts(self, df: pd.DataFrame, bonus_events: pd.DataFrame) -> pd.DataFrame:
+        if bonus_events.empty:
+            return df
+
+        df = df.copy()
+        for _, ev in bonus_events.iterrows():
+            mask = (
+                (df["Asset"] == ev["Asset"]) &
+                (df["Date"] >= ev["Detachment_Date"]) &
+                (df["Date"] < ev["Share_Update_Date"])
+            )
+            df.loc[mask, "Number_of_Shares"] = ev["New_Shares"]
+        return df
+
+    def _process_bonus_share_events(self, df: pd.DataFrame) -> pd.DataFrame:
+        bonus_events = self._detect_bonus_share_events(df)
+        return self._backdate_bonus_share_counts(df, bonus_events)
+
+    # ---------- corporate event detection & classification ----------
+
+    def _detect_corporate_events(self, df: pd.DataFrame) -> pd.DataFrame:
+        changes = df.sort_values(["Asset", "Date"]).groupby("Asset")[
+            ["Par_Value", "Close", "Number_of_Shares"]
+        ].pct_change().fillna(0)
+        changes.columns = ["Par_Value_pct", "Close_pct", "Number_of_Shares_pct"]
+
+        events = pd.concat([df[["Asset", "Date"]], changes], axis=1)
+        return events[
+            (events["Par_Value_pct"] != 0) | (events["Number_of_Shares_pct"] != 0)
+        ].copy()
+
+    @staticmethod
+    def _classify_event(par_pct: float, close_pct: float, shares_pct: float, tol: float = SPLIT_TOLERANCE) -> tuple[str, float]:
+        par_ratio = 1 + par_pct
+        shares_ratio = 1 + shares_pct
+        capital_ratio = par_ratio * shares_ratio
+
+        if abs(capital_ratio - 1) <= tol and abs(shares_ratio - 1) > tol:
+            return "split", par_ratio
+        if abs(shares_ratio - 1) <= tol:
+            return "no_price_effect", 1.0
+        if capital_ratio > 1 + tol and shares_ratio > 1 + tol:
+            return "capital_increase", None
+        if capital_ratio < 1 - tol:
+            return "capital_reduction", 1.0
+        return "review", None
+
+    def _flag_transient_share_changes(self, df: pd.DataFrame, events: pd.DataFrame, window: int = 5, min_move: float = 0.02) -> pd.DataFrame:
+        if events.empty:
+            return events.assign(Persists=pd.Series(dtype=bool), Reverted=pd.Series(dtype=bool))
+
+        df = df.sort_values(["Asset", "Date"])
+        checks = []
+        for _, row in events.iterrows():
+            if abs(row["Number_of_Shares_pct"]) < min_move:
+                checks.append({**row.to_dict(), "Persists": True, "Reverted": False})
+                continue
+
+            asset_df = df[df["Asset"] == row["Asset"]].reset_index(drop=True)
+            idx_match = asset_df.index[asset_df["Date"] == row["Date"]]
+            if len(idx_match) == 0:
+                continue
+            idx = idx_match[0]
+            before = asset_df.loc[max(idx - 1, 0), "Number_of_Shares"]
+            after = asset_df.loc[idx, "Number_of_Shares"]
+            later_idx = min(idx + window, len(asset_df) - 1)
+            later = asset_df.loc[later_idx, "Number_of_Shares"]
+
+            move = after - before
+            reverted = move != 0 and abs(later - before) < 0.25 * abs(move)
+            persists = move != 0 and abs(later - after) < 0.05 * abs(move)
+
+            checks.append({**row.to_dict(), "Persists": persists, "Reverted": reverted})
+
+        return pd.DataFrame(checks)
+
+    def _classify_corporate_events(self, df: pd.DataFrame) -> pd.DataFrame:
+        events = self._detect_corporate_events(df)
+        if events.empty:
+            return events
+
+        classified = events.apply(
+            lambda row: self._classify_event(
+                row["Par_Value_pct"], row["Close_pct"], row["Number_of_Shares_pct"]
+            ),
+            axis=1, result_type="expand"
+        )
+        classified.columns = ["Event_Type", "Split_Ratio"]
+        events = pd.concat([events, classified], axis=1)
+
+        events = self._flag_transient_share_changes(df, events)
+        return events
+
+    # ---------- normalization ----------
+
+    def _build_split_adjusted_par_value(self, df: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
+        df = df.sort_values(["Asset", "Date"]).copy()
+        splits = events.loc[
+            events["Event_Type"] == "split", ["Asset", "Date", "Split_Ratio"]
+        ]
+
+        df = df.merge(splits, on=["Asset", "Date"], how="left")
+        df["Split_Ratio"] = df["Split_Ratio"].fillna(1.0)
+        df["Split_Factor"] = df.groupby("Asset")["Split_Ratio"].cumprod()
+
+        initial_par = df.groupby("Asset")["Par_Value"].transform("first")
+        df["Adjusted_Par_Value"] = initial_par * df["Split_Factor"]
+        return df.drop(columns=["Split_Ratio", "Split_Factor"])
+
+    def _normalize_by_par_value(self, df: pd.DataFrame) -> pd.DataFrame:
+        events = self._classify_corporate_events(df)
+        changed_assets = events["Asset"].unique() if not events.empty else []
+
+        df_changed = df[df["Asset"].isin(changed_assets)].copy()
+        df_unchanged = df[~df["Asset"].isin(changed_assets)].copy()
+
+        if not df_changed.empty:
+            df_changed = self._build_split_adjusted_par_value(df_changed, events)
+
+            latest_date = df["Date"].max()
+            current_par_value = df_changed.loc[
+                df_changed["Date"] == latest_date, ["Asset", "Adjusted_Par_Value"]
+            ].rename(columns={"Adjusted_Par_Value": "Current_Par_Value"})
+            df_changed = df_changed.merge(current_par_value, on="Asset", how="left")
+
+            for col in ["Open", "High", "Low", "Close", "Best Bid", "Best Offer"]:
+                df_changed[col] = (
+                    df_changed[col] / df_changed["Adjusted_Par_Value"] * df_changed["Current_Par_Value"]
+                )
+            df_changed["Volume"] = (
+                df_changed["Volume"] * df_changed["Adjusted_Par_Value"] / df_changed["Current_Par_Value"]
+            )
+            df_changed["Number_of_Shares"] = (
+                df_changed["Number_of_Shares"] * df_changed["Adjusted_Par_Value"] / df_changed["Current_Par_Value"]
+            )
+            df_changed = df_changed.drop(columns=["Adjusted_Par_Value", "Current_Par_Value"])
+
+        df = pd.concat([df_changed, df_unchanged], ignore_index=True)
+        return df.drop(columns=["Par_Value"])
+ 
+    def _normalize_by_number_of_shares(self, df: pd.DataFrame) -> pd.DataFrame:
+        df = df.sort_values(["Asset", "Date"]).copy()
+ 
+        latest_date = df["Date"].max()
+        current_shares = df.loc[
+            df["Date"] == latest_date, ["Asset", "Number_of_Shares"]
+        ].rename(columns={"Number_of_Shares": "Current_Number_of_Shares"})
+        df = df.merge(current_shares, on="Asset", how="left")
+ 
+        for col in ["Open", "High", "Low", "Close", "Best Bid", "Best Offer"]:
+            df[col] = df[col] * df["Number_of_Shares"] / df["Current_Number_of_Shares"]
+ 
+        return df.drop(columns=["Number_of_Shares", "Current_Number_of_Shares"])
+    
+    # ---------- derived metrics ----------
+
+    def _compute_market_metrics(self, df: pd.DataFrame) -> pd.DataFrame:
         df["Market_Capitalization"] = df["Number_of_Shares"] * df["Close"]
         df["Turnover_Ratio"] = df["MAD"] / df["Market_Capitalization"]
-        df["Pct_Change"] = df.groupby("Asset")["Close"].pct_change().fillna(0)
+        return df
 
+    def _compute_dominance_metrics(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.merge(
-            df.groupby("Date", as_index=False)["Market_Capitalization"].sum().rename(
-                columns={"Market_Capitalization": "Total_Market_Cap"}
-            ), on="Date", how="left"
+            df.groupby("Date", as_index=False)["Market_Capitalization"].sum()
+              .rename(columns={"Market_Capitalization": "Total_Market_Cap"}),
+            on="Date", how="left"
         )
         df["Market_Cap_Dominance"] = df["Market_Capitalization"] / df["Total_Market_Cap"]
 
         df = df.merge(
-            df.groupby("Date", as_index=False)["MAD"].sum().rename(
-                columns={"MAD": "Total_MAD"}
-            ), on="Date", how="left"
+            df.groupby("Date", as_index=False)["MAD"].sum()
+              .rename(columns={"MAD": "Total_MAD"}),
+            on="Date", how="left"
         )
         df["Volume_Dominance"] = df["MAD"] / df["Total_MAD"]
+        return df.drop(columns=["Total_Market_Cap", "Total_MAD"])
 
-        df = df.drop(columns=["Current_Par_Value", "Par_Value", "Total_Market_Cap", "Total_MAD"])
+    def _compute_spread_metrics(self, df: pd.DataFrame) -> pd.DataFrame:
+        df["Bid_Offer_Spread"] = (df["Best Offer"] / df["Best Bid"]) - 1
+        df["Close_Offer_Spread"] = (df["Best Offer"] / df["Close"]) - 1
+        df["Close_Bid_Spread"] = (df["Best Bid"] / df["Close"]) - 1
+        df["Pct_Change"] = df.groupby("Asset")["Close"].pct_change().fillna(0)
+        return df
+
+    # ---------- orchestration ----------
+
+    def get_ohlcv(self) -> pd.DataFrame:
+        self._merge_info()
+        df = self._merge_prices_and_transactions()
+        df = self._process_bonus_share_events(df)
+        df = self._normalize_by_par_value(df)
+        df = self._compute_market_metrics(df)
+        df = self._compute_dominance_metrics(df)
+        df = self._normalize_by_number_of_shares(df)
+        df = self._compute_spread_metrics(df)
         return df.sort_values(["Date", "Asset"], ignore_index=True)

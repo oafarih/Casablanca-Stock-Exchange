@@ -41,13 +41,13 @@ class ProcessFinancials:
             self.total_assets,
             self.total_liabilities,
             self.total_equity
-        ) = self.process_income_statement()
+        ) = self.process_balance_sheet()
         (
             self.cash_flow_statement,
             self.cash_operating,
             self.cash_investing,
             self.cash_financing
-        ) = self.process_income_statement()
+        ) = self.process_cash_flow_statement()
     
     def get_financials(self) -> pd.DataFrame:
         return pd.read_csv(DATA_PATH / "extracted" / "financials" / "annual" / f"{self.symbol}.csv")

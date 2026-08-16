@@ -179,7 +179,7 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     _OHLC_FULL_COLS = [
         "ISIN", "Asset",
         "Number_of_Shares", "Sector_Abbreviation", "Par_Value",
-        "Open", "Close", "High", "Low",
+        "Open", "Close", "High", "Low", "Best Bid", "Best Offer"
     ]
     rows: list[list] = []
 
@@ -204,7 +204,11 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
                 rest_tokens.append(tok)
 
         price_tokens: list[str] = []
-        for tok in rest_tokens:
+        best_bid = None
+        best_offer = None
+
+        iter_rest_tokens = iter(rest_tokens)
+        for tok in iter_rest_tokens:
             if tok in ("T", "NT", "S"):
                 break
             price_tokens.append(tok)
@@ -212,8 +216,17 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
         while len(price_tokens) < 4:
             price_tokens.append(None)
 
+        try:
+            best_bid = next(iter_rest_tokens)
+        except StopIteration:
+            best_bid = None
+        try:
+            best_offer = next(iter_rest_tokens)
+        except StopIteration:
+            best_offer = None
+
         designation = " ".join(desig_tokens)
-        row = [isin, designation, capital, sector, par_value] + price_tokens[:4]
+        row = [isin, designation, capital, sector, par_value] + price_tokens[:4] + [best_bid, best_offer]
         rows.append(row)
     
     if not rows:
@@ -351,11 +364,11 @@ def main(parallel: bool = False) -> None:
     pdf_paths = [pdf_path for pdf_path in sorted(raw_dir.glob("*.pdf")) if not (extracted_dir / pdf_path.stem).exists()]
 
     if parallel and pdf_paths:
-        with ProcessPoolExecutor(max_workers=16) as executor:
+        with ProcessPoolExecutor(max_workers=32) as executor:
             executor.map(extract_one_pdf, pdf_paths)
     else:
         for pdf_path in pdf_paths:
             extract_one_pdf(pdf_path)
 
 if __name__ == "__main__":
-    main(parallel=True)
+    main(parallel=False)
