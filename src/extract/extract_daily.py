@@ -104,27 +104,33 @@ def format_transactions_numbers(line: str) -> dict | None:
     tokens = line.split()
     if not tokens:
         return None
- 
+
     dec_positions = [i for i, t in enumerate(tokens) if _decimal.match(t)]
     if len(dec_positions) < 2:
         return None
- 
+
     D1, D2 = dec_positions[0], dec_positions[1]
-    if D2 != len(tokens) - 2:
+    contract_tokens = tokens[D2 + 1:]
+    if not contract_tokens or not all(_integer.match(t) for t in contract_tokens):
         return None
-    if not _integer.match(tokens[-1]):
-        return None
-    contracts = int(tokens[-1])
- 
+
+    contracts = int("".join(contract_tokens))
     j = D1 - 1
     while j >= 0 and _integer.match(tokens[j]):
         j -= 1
+
     price_tokens = tokens[j + 1 : D1 + 1]
     price = _fr_float(price_tokens)
+
     asset = " ".join(tokens[: j + 1])
     middle = tokens[D1 + 1 : D2]
- 
-    result = _find_best_split(middle, tokens[D2], price, contracts)
+
+    result = _find_best_split(
+        middle,
+        tokens[D2],
+        price,
+        contracts
+    )
     if result is None:
         return {
             "_parse_warning": "no valid split found",
@@ -134,6 +140,7 @@ def format_transactions_numbers(line: str) -> dict | None:
             "Quantity_MAD": None,
             "Number_of_Contracts": contracts,
         }
+
     qty, qty_mad = result
     return {
         "Asset": asset,
@@ -263,6 +270,22 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
 
 def process_asset_transactions(text: str) -> pd.DataFrame:
     _TXN_COLS = ["Asset", "Price", "Quantity", "Quantity_MAD", "Number_of_Contracts"]
+    _BREAK_TITLE = [
+        "TOTAL GENERAL",
+        "OBLIGATIONS",
+        "MARCHE DE BLOCS",
+        "DROITS",
+        "TRANSFERTS",
+        "OFFRE PUBLIQUE D'ACHAT",
+        "OFFRE PUBLIQUE DE VENTE",
+        "OFFRE PUBLIQUE DE RETRAIT",
+        "APPORTS DE TITRES",
+        "INTRODUCTIONS",
+        "AUGMENTATION DE CAPITAL EN NUMERAIRE",
+        "AUGMENTATION PAR CONVERSION D'OBLIGATIONS",
+        "AUGMENTATION PAR APPORT EN NATURE",
+        "AUGMENTATION PAR CONVERSION DE DIVIDENDES"
+    ]
     if not re.search(r"\d+,\d+", text):
         return pd.DataFrame(columns=_TXN_COLS)
 
@@ -273,7 +296,8 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         line = line.strip()
         if not line:
             continue
-        if any(title in line for title in ["MARCHE DE BLOCS", "DROITS", "TRANSFERTS"]):
+
+        if any(title in line for title in _BREAK_TITLE):
             break
 
         result = format_transactions_numbers(line)
@@ -287,7 +311,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
 
     if not rows:
         return pd.DataFrame(columns=_TXN_COLS)
-
+    
     df = pd.DataFrame(rows)
     df["Asset"] = df["Asset"].replace(NAME_CHANGE)
 
