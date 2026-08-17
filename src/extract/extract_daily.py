@@ -101,7 +101,19 @@ def format_transactions_numbers(line: str) -> dict | None:
     _decimal = re.compile(r"^\d+,\d+$")
     _integer = re.compile(r"^\d+$")
  
-    tokens = line.split()
+    if "Séance" in line:
+        line = line.split("Séance", 1)[0].strip()
+        tokens = line.split()
+        first_comma_idx = next(
+            (i for i, token in enumerate(tokens) if "," in token),
+            None
+        )
+        if first_comma_idx is not None and first_comma_idx + 1 < len(tokens):
+            del tokens[first_comma_idx + 1]
+
+    else:
+        tokens = line.split()
+    
     if not tokens:
         return None
 
@@ -395,4 +407,4 @@ def main(parallel: bool = False) -> None:
             extract_one_pdf(pdf_path)
 
 if __name__ == "__main__":
-    main(parallel=False)
+    main(parallel=True)
