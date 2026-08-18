@@ -260,7 +260,7 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     
     df["Asset"] = df.apply(
         lambda row: ISINS[row["ISIN"]] 
-        if (row["Asset"] == "" or pd.isna(row["Asset"])) 
+        if (row["Asset"] == "" or row["Asset"] not in ISINS.values()) 
         and row["ISIN"] in ISINS else row["Asset"],
         axis=1
     )
