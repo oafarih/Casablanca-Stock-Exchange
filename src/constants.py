@@ -71,7 +71,6 @@ window.WebSocket = function(url, protocols) {
 window.WebSocket.prototype = OrigWebSocket.prototype;
 """
 # Exracting
-# !!! dataframe names are one liners since 2018-10-02 // Code comp. column removed since 2019-12-09 !!!
 NAME_CHANGE = {
     "LafargeHolcim Maroc": "Holcim Maroc S.A", # changed in 2026-06-04
     "ATLANTA": "ATLANTASANAD", # changed in 2020-10-21

@@ -407,4 +407,4 @@ def main(parallel: bool = False) -> None:
             extract_one_pdf(pdf_path)
 
 if __name__ == "__main__":
-    main(parallel=True)
+    main(parallel=False)

@@ -71,7 +71,7 @@ class ProcessPrices:
             "MAD", "Transactions", "Price_Discoveries"
         ]].sort_values("Date", ignore_index=True)
 
-    # ---------- bonus share (attribution gratuite) detection & backdating ----------
+    # ---------- bonus share detection & backdating ----------
 
     def _detect_bonus_share_events(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.sort_values(["Asset", "Date"]).reset_index(drop=True)

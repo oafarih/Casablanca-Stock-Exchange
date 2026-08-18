@@ -50,7 +50,7 @@ class ProcessFinancials:
         ) = self.process_cash_flow_statement()
     
     def get_financials(self) -> pd.DataFrame:
-        return pd.read_csv(DATA_PATH / "extracted" / "financials" / "annual" / f"{self.symbol}.csv")
+        return pd.read_csv(DATA_PATH / "extracted" / "financials" / f"{self.symbol}.csv")
     
     def process_income_statement(self):
         

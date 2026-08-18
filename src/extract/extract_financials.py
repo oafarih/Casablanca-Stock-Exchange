@@ -33,7 +33,7 @@ def extract_financials(symbol: str) -> None:
         financials = {k: v for k, v in financials.items() if len(v) == len(financials["fiscal_period"])}
         financials = pd.DataFrame(financials).sort_values("fiscal_period")
 
-        save_path = DATA_PATH / "extracted" / "financials" / "annual"
+        save_path = DATA_PATH / "extracted" / "financials"
         save_path.mkdir(exist_ok=True, parents=True)
         financials.to_csv(save_path / f"{symbol}.csv", index=False)
 
