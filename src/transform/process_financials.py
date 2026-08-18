@@ -29,6 +29,7 @@ class ProcessFinancials:
     def __init__(self, symbol: str) -> None:
         self.symbol = symbol
         self.industry = SYMBOLS_INDUSTRY.get(symbol, "Other")
+        self.dividends = self.get_dividends()
         self.df = self.get_financials()
         (
             self.income_statement,
@@ -50,7 +51,10 @@ class ProcessFinancials:
         ) = self.process_cash_flow_statement()
     
     def get_financials(self) -> pd.DataFrame:
-        return pd.read_csv(DATA_PATH / "extracted" / "financials" / f"{self.symbol}.csv")
+        return pd.read_csv(DATA_PATH / "extracted" / "financials" / "statements" / f"{self.symbol}.csv")
+    
+    def get_dividends(self) -> pd.DataFrame:
+        return pd.read_csv(DATA_PATH / "extracted" / "financials" / "dividends" / f"{self.symbol}.csv")
     
     def process_income_statement(self):
         
