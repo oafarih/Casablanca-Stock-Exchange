@@ -468,6 +468,12 @@ class ProcessFinancials:
                 "other_financing_cash_flow_items_total"
             ]]
         
+        statement["cash_flow"] = (
+            statement["cash_f_operating_activities"]
+            + statement["cash_f_investing_activities"]
+            + statement["cash_f_financing_activities"]
+        )
+        
         return statement, cash_operating, cash_investing, cash_financing
     
     def get_oper_margin(self):
