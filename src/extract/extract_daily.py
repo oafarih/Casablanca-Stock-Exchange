@@ -1,15 +1,18 @@
+import io
 import re
-from concurrent.futures import ProcessPoolExecutor
 
+import duckdb
 import pandas as pd
 import numpy as np
 import pdfplumber
 
-from src.constants import Path, DATA_PATH, NAME_CHANGE, ISIN_CHANGE, ISINS, ASSETS, INDEXES, SECTORS_ABBREVIATION, TABLE_TITLES_DAILY
+from src.constants import ROOT_PATH, BUCKET_SCRAPED, NAME_CHANGE, ISIN_CHANGE, ASSETS, INDEXES, SECTORS_ABBREVIATION, TABLE_TITLES_DAILY
+from src.storage.client import get_client
+from src.storage.warehouse import pull_warehouse, push_warehouse
 
-def get_text(pdf_path: Path) -> dict[int, str]:
+def get_text(pdf_source) -> dict[int, str]:
     text: dict[int, str] = {}
-    with pdfplumber.open(pdf_path) as pdf:
+    with pdfplumber.open(pdf_source) as pdf:
         for i, page in enumerate(pdf.pages):
             text[i] = page.extract_text() or ""
     return text
@@ -31,7 +34,7 @@ def format_numbers(line: str) -> list:
     tokens = line.split()
     merged = []
     i = 0
-    while i < len(tokens):        
+    while i < len(tokens):
         if (i + 1 < len(tokens) and
             re.match(r'^\d+$', tokens[i]) and
             re.match(r'^\d+,\d+$', tokens[i + 1])):
@@ -57,7 +60,7 @@ def _find_best_split(
     _decimal = re.compile(r"^\d+,\d+$")
     _integer = re.compile(r"^\d+$")
     candidates = []
- 
+
     for k in range(1, len(middle) + 1):
         try:
             qty = _fr_int(middle[:k])
@@ -66,25 +69,25 @@ def _find_best_split(
             continue
         if qty <= 0 or qty_mad <= 0:
             continue
- 
+
         direct = abs(price * qty - qty_mad) / qty_mad < 0.015
         ratio = qty_mad / price
         ratio_clean = abs(ratio - round(ratio)) / max(ratio, 1) < 0.01
         lot_clean = contracts > 0 and qty % contracts == 0
- 
+
         candidates.append(
             dict(k=k, qty=qty, qty_mad=qty_mad,
                  direct=direct, ratio_clean=ratio_clean, lot_clean=lot_clean)
         )
- 
+
     if not candidates:
         return None
- 
+
     direct_hits = [c for c in candidates if c["direct"]]
     if len(direct_hits) == 1:
         c = direct_hits[0]
         return c["qty"], c["qty_mad"]
- 
+
     scored = sorted(
         candidates,
         key=lambda c: (
@@ -100,7 +103,7 @@ def _find_best_split(
 def format_transactions_numbers(line: str) -> dict | None:
     _decimal = re.compile(r"^\d+,\d+$")
     _integer = re.compile(r"^\d+$")
- 
+
     if "Séance" in line:
         line = line.split("Séance", 1)[0].strip()
         tokens = line.split()
@@ -113,7 +116,7 @@ def format_transactions_numbers(line: str) -> dict | None:
 
     else:
         tokens = line.split()
-    
+
     if not tokens:
         return None
 
@@ -196,9 +199,17 @@ def extract_capital_sector_par(line: str, date: pd.DatetimeIndex) -> tuple[str |
 
 def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     _OHLC_FULL_COLS = [
-        "ISIN", "Asset",
-        "Number_of_Shares", "Sector_Abbreviation", "Par_Value",
-        "Open", "Close", "High", "Low", "Best Bid", "Best Offer"
+        "ISIN",
+        "Asset",
+        "Number_of_Shares",
+        "Sector_Abbreviation",
+        "Par_Value",
+        "Open",
+        "Close",
+        "High",
+        "Low",
+        "Best_Bid",
+        "Best_Offer"
     ]
     rows: list[list] = []
 
@@ -247,7 +258,7 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
         designation = " ".join(desig_tokens)
         row = [isin, designation, capital, sector, par_value] + price_tokens[:4] + [best_bid, best_offer]
         rows.append(row)
-    
+
     if not rows:
         return pd.DataFrame(columns=_OHLC_FULL_COLS)
 
@@ -255,13 +266,13 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     df["Asset"] = df["Asset"].replace(NAME_CHANGE)
     df["ISIN"] = df["ISIN"].replace(ISIN_CHANGE)
 
-    if ISINS:
-        df = df.loc[df["ISIN"].isin(ISINS.keys())]
-    
+    if ASSETS:
+        df = df.loc[df["ISIN"].isin(ASSETS.keys())]
+
     df["Asset"] = df.apply(
-        lambda row: ISINS[row["ISIN"]] 
-        if (row["Asset"] == "" or row["Asset"] not in ISINS.values()) 
-        and row["ISIN"] in ISINS else row["Asset"],
+        lambda row: ASSETS[row["ISIN"]]
+        if (row["Asset"] == "" or row["Asset"] not in ASSETS.values())
+        and row["ISIN"] in ASSETS else row["Asset"],
         axis=1
     )
 
@@ -281,7 +292,13 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     return df
 
 def process_asset_transactions(text: str) -> pd.DataFrame:
-    _TXN_COLS = ["Asset", "Price", "Quantity", "Quantity_MAD", "Number_of_Contracts"]
+    _TRANSACTIONS_FULL_COLS = [
+        "Asset",
+        "Price",
+        "Quantity",
+        "Quantity_MAD",
+        "Number_of_Contracts"
+    ]
     _BREAK_TITLE = [
         "TOTAL GENERAL",
         "OBLIGATIONS",
@@ -299,7 +316,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         "AUGMENTATION PAR CONVERSION DE DIVIDENDES"
     ]
     if not re.search(r"\d+,\d+", text):
-        return pd.DataFrame(columns=_TXN_COLS)
+        return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
 
     rows: list[dict] = []
     warnings_list: list[tuple[str, str]] = []
@@ -322,13 +339,13 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
             warnings_list.append((result.get("Asset", "?"), warn))
 
     if not rows:
-        return pd.DataFrame(columns=_TXN_COLS)
-    
+        return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
+
     df = pd.DataFrame(rows)
     df["Asset"] = df["Asset"].replace(NAME_CHANGE)
 
     if ASSETS:
-        df = df.loc[df["Asset"].isin(ASSETS)]
+        df = df.loc[df["Asset"].isin(ASSETS.values())]
 
     for col in ("Price", "Quantity", "Quantity_MAD", "Number_of_Contracts"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -358,15 +375,75 @@ def process_index_close(text: str) -> pd.DataFrame:
 
         rows.append([name, value])
 
-    df = pd.DataFrame(rows, columns=["Index", "Close"])
-    df["Index"] = df["Index"].apply(lambda x: x.upper())
-    df = df.loc[df["Index"].isin(INDEXES)]
+    df = pd.DataFrame(rows, columns=["Asset", "Close"])
+    df["Asset"] = df["Asset"].apply(lambda x: x.upper())
+    df = df.loc[df["Asset"].isin(INDEXES)]
     df["Close"] = clean_numeric_series(df["Close"])
     return df
 
-def extract_one_pdf(pdf_path: Path) -> None:
-    date = pd.to_datetime(pdf_path.stem.split("_")[0])
-    text = get_text(pdf_path)
+def ensure_tables(con) -> None:
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS fact_asset_ohlc (
+            ISIN VARCHAR,
+            Asset VARCHAR,
+            Number_of_Shares BIGINT,
+            Sector_Abbreviation VARCHAR,
+            Par_Value BIGINT,
+            Open DOUBLE,
+            Close DOUBLE,
+            High DOUBLE,
+            Low DOUBLE,
+            Best_Bid DOUBLE,
+            Best_Offer DOUBLE,
+            Date DATE
+        )
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS fact_asset_transactions (
+            Asset VARCHAR,
+            Price DOUBLE,
+            Quantity DOUBLE,
+            Quantity_MAD DOUBLE,
+            Number_of_Contracts DOUBLE,
+            Date DATE
+        )
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS fact_index_close (
+            Asset VARCHAR,
+            Close DOUBLE,
+            Date DATE
+        )
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS _ingested_daily (
+            source_key VARCHAR PRIMARY KEY,
+            report_date DATE,
+            ingested_at TIMESTAMP DEFAULT current_timestamp
+        )
+    """)
+
+def already_ingested(con, source_key: str) -> bool:
+    row = con.execute(
+        "SELECT 1 FROM _ingested_daily WHERE source_key = ?", [source_key]
+    ).fetchone()
+    return row is not None
+
+def list_daily_pdf_keys(client) -> list[str]:
+    keys: list[str] = []
+    paginator = client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix="daily_bulletins/"):
+        for obj in page.get("Contents", []):
+            if obj["Key"].endswith(".pdf"):
+                keys.append(obj["Key"])
+    return sorted(keys)
+
+def extract_one_pdf(con, client, key: str) -> None:
+    date_str = key.rsplit("/", 1)[-1].split("_")[0]
+    date = pd.to_datetime(date_str)
+
+    pdf_bytes = client.get_object(Bucket=BUCKET_SCRAPED, Key=key)["Body"].read()
+    text = get_text(io.BytesIO(pdf_bytes))
     tables_page = get_table_pages(text, TABLE_TITLES_DAILY)
 
     text_asset_ohlc = "".join([text[p].replace('\xad', '-') for p in tables_page["ASSET_OHLC"]])
@@ -381,30 +458,42 @@ def extract_one_pdf(pdf_path: Path) -> None:
     df_asset_transactions["Date"] = date
     df_index_close["Date"] = date
 
-    out_dir = DATA_PATH / "extracted" / "daily" / pdf_path.stem
-    out_dir.mkdir(parents=True, exist_ok=True)
-    df_asset_ohlc.to_csv(out_dir / "asset_ohlc.csv", index=False)
-    df_asset_transactions.to_csv(out_dir / "asset_transactions.csv", index=False)
-    df_index_close.to_csv(out_dir / "index_close.csv", index=False)
+    con.execute("INSERT INTO fact_asset_ohlc SELECT * FROM df_asset_ohlc")
+    con.execute("INSERT INTO fact_asset_transactions SELECT * FROM df_asset_transactions")
+    con.execute("INSERT INTO fact_index_close SELECT * FROM df_index_close")
+    con.execute(
+        "INSERT INTO _ingested_daily (source_key, report_date) VALUES (?, ?)",
+        [key, date.date()],
+    )
 
-def main(parallel: bool = False) -> None:
-    raw_dir = DATA_PATH / "raw" / "daily"
-    if not raw_dir.is_dir():
-        return
+def main() -> None:
+    db_name = "daily_bulletins"
 
-    extracted_dir = DATA_PATH / "extracted" / "daily"
-    if not raw_dir.is_dir():
-        return
+    client = get_client()
+    pull_warehouse(client, db_name)
 
-    extracted_dir.mkdir(parents=True, exist_ok=True)
-    pdf_paths = [pdf_path for pdf_path in sorted(raw_dir.glob("*.pdf")) if not (extracted_dir / pdf_path.stem).exists()]
+    con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{db_name}.duckdb"))
+    ensure_tables(con)
 
-    if parallel and pdf_paths:
-        with ProcessPoolExecutor(max_workers=32) as executor:
-            executor.map(extract_one_pdf, pdf_paths)
+    keys = list_daily_pdf_keys(client)
+    pending = [k for k in keys if not already_ingested(con, k)]
+    print(f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/daily_bulletins/, {len(pending)} pending extraction.")
+
+    ingested = 0
+    for key in pending:
+        try:
+            extract_one_pdf(con, client, key)
+            print(f"Extracted {key}")
+            ingested += 1
+        except Exception as e:
+            print(f"Failed to extract {key}: {e}")
+
+    con.close()
+
+    if ingested:
+        push_warehouse(client, db_name)
     else:
-        for pdf_path in pdf_paths:
-            extract_one_pdf(pdf_path)
+        print("Nothing new — warehouse file not re-uploaded.")
 
 if __name__ == "__main__":
-    main(parallel=False)
+    main()
