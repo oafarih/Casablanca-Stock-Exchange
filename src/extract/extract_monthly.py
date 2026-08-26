@@ -210,14 +210,14 @@ def extract_one_pdf(pdf_path: Path) -> None:
         "asset_block_volume": process_asset_block_mkt(table_assets_block_mkt_mtd),
     }
 
-    out_dir = DATA_PATH / "extracted" / "monthly" / pdf_path.stem
+    out_dir = ROOT_PATH / "data" / "extracted" / "monthly" / pdf_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
     for filename, df in data.items():
         df.to_csv(out_dir / f"{filename}.csv", index=False)
 
 def main() -> None:
-    raw_dir = DATA_PATH / "raw" / "monthly"
-    extracted_dir = DATA_PATH / "extracted" / "monthly"
+    raw_dir = ROOT_PATH / "data" / "raw" / "monthly"
+    extracted_dir = ROOT_PATH / "data" / "extracted" / "monthly"
 
     if not raw_dir.is_dir():
         return
