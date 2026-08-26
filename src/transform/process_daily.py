@@ -1,6 +1,12 @@
-import pandas as pd
+import io
 
-from src.constants import DATA_PATH
+import duckdb
+import pandas as pd
+from botocore.exceptions import ClientError
+
+from src.constants import BUCKET_READY
+from src.storage.client import get_client
+from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse
 
 SPLIT_TOLERANCE = 0.10
 MATERIAL_SHARES_THRESHOLD = 0.15
@@ -12,17 +18,35 @@ BONUS_SHARE_RATIO_TOLERANCE = 0.10
 class ProcessPrices:
 
     def __init__(self) -> None:
-        self.df_info = pd.read_csv(DATA_PATH / "raw" / "ohlcv" / "info.csv")
-        self.df_prices = self.get_tables("asset_ohlc")
-        self.df_transactions = self.get_tables("asset_transactions")
-        self.df_index = self.get_tables("index_close")
+        client = get_client()
+        self.df_info = self._load_info_csv(client)
 
-    def get_tables(self, name: str) -> pd.DataFrame:
-        extracted_path = DATA_PATH / "extracted" / "daily"
-        tables = []
-        for report in extracted_path.glob("*report"):
-            tables.append(pd.read_csv(report / f"{name}.csv"))
-        return pd.concat(tables, ignore_index=True)
+        db_name = "daily_bulletins"
+        pull_warehouse(client, db_name)
+        con = duckdb.connect(str(WAREHOUSE_PATH / f"{db_name}.duckdb"), read_only=True)
+        try:
+            self.df_prices = self.get_tables(con, "asset_ohlc")
+            self.df_transactions = self.get_tables(con, "asset_transactions")
+            self.df_index = self.get_tables(con, "index_close")
+        finally:
+            con.close()
+
+    @staticmethod
+    def _load_info_csv(client) -> pd.DataFrame:
+        try:
+            info_bytes = client.get_object(Bucket=BUCKET_READY, Key="info.csv")["Body"].read()
+        except ClientError as e:
+            error_code = e.response.get("Error", {}).get("Code", "")
+            if error_code in ("404", "NoSuchKey", "NotFound"):
+                raise RuntimeError(
+                    f"{BUCKET_READY}/info.csv not found. Run `python -m src.storage.migrate_raw` "
+                    "first to upload it."
+                ) from e
+            raise
+        return pd.read_csv(io.BytesIO(info_bytes))
+
+    def get_tables(self, con, name: str) -> pd.DataFrame:
+        return con.execute(f"SELECT * FROM fact_{name}").df()
 
     # ---------- loading / merging ----------
 
@@ -67,7 +91,7 @@ class ProcessPrices:
             "Asset", "Symbol", "Sector", "Sector_Abbreviation",
             "Date", "Par_Value", "Number_of_Shares",
             "Open", "High", "Low", "Close", "Volume",
-            "Best Bid", "Best Offer",
+            "Best_Bid", "Best_Offer",
             "MAD", "Transactions", "Price_Discoveries"
         ]].sort_values("Date", ignore_index=True)
 
@@ -241,7 +265,7 @@ class ProcessPrices:
             ].rename(columns={"Adjusted_Par_Value": "Current_Par_Value"})
             df_changed = df_changed.merge(current_par_value, on="Asset", how="left")
 
-            for col in ["Open", "High", "Low", "Close", "Best Bid", "Best Offer"]:
+            for col in ["Open", "High", "Low", "Close", "Best_Bid", "Best_Offer"]:
                 df_changed[col] = (
                     df_changed[col] / df_changed["Adjusted_Par_Value"] * df_changed["Current_Par_Value"]
                 )
@@ -268,7 +292,7 @@ class ProcessPrices:
         ].rename(columns={"Number_of_Shares": "Current_Number_of_Shares"})
         df = df.merge(current_shares, on="Asset", how="left")
 
-        for col in ["Open", "High", "Low", "Close", "Best Bid", "Best Offer"]:
+        for col in ["Open", "High", "Low", "Close", "Best_Bid", "Best_Offer"]:
             df.loc[df["Asset"].isin(bonus_assets), col] = (
                 df.loc[df["Asset"].isin(bonus_assets), col]
                 * df.loc[df["Asset"].isin(bonus_assets), "Number_of_Shares"]
@@ -301,9 +325,9 @@ class ProcessPrices:
         return df.drop(columns=["Total_Market_Cap", "Total_MAD"])
 
     def _compute_spread_metrics(self, df: pd.DataFrame) -> pd.DataFrame:
-        df["Bid_Offer_Spread"] = (df["Best Offer"] / df["Best Bid"]) - 1
-        df["Close_Offer_Spread"] = (df["Best Offer"] / df["Close"]) - 1
-        df["Close_Bid_Spread"] = (df["Best Bid"] / df["Close"]) - 1
+        df["Bid_Offer_Spread"] = (df["Best_Offer"] / df["Best_Bid"]) - 1
+        df["Close_Offer_Spread"] = (df["Best_Offer"] / df["Close"]) - 1
+        df["Close_Bid_Spread"] = (df["Best_Bid"] / df["Close"]) - 1
         df["Pct_Change"] = df.groupby("Asset")["Close"].pct_change().fillna(0)
         return df
 
