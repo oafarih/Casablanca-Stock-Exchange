@@ -1,3 +1,4 @@
+import io
 import json
 import time
 
@@ -7,12 +8,13 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
-from src.constants import DATA_PATH, WEBSOCKET_INTERCEPT
+from src.constants import BUCKET_READY, BUCKET_SCRAPED, WEBSOCKET_INTERCEPT
+from src.storage.client import get_client, object_exists
 
-def get_symbols() -> list[str]:
-    info_path = DATA_PATH / "raw" / "ohlcv" / "info.csv"
-    df_info = pd.read_csv(info_path)
-    df_info = df_info.loc[df_info["Type"] == "Stock"]
+def get_symbols(client) -> list[str]:
+    info_bytes = client.get_object(Bucket=BUCKET_READY, Key="info.csv")["Body"].read()
+    df_info = pd.read_csv(io.BytesIO(info_bytes))
+    df_info = df_info.loc[df_info["Type"] == "stocks"]
     df_info["Exchange-Symbol"] = df_info["Exchange"] + "-" + df_info["Symbol"]
     return df_info["Exchange-Symbol"].to_list()
 
@@ -37,17 +39,8 @@ def setup_driver():
     )
     return driver
 
-def get_financials(driver, symbol: str) -> list:
-    asset_dir = DATA_PATH / "raw" / "financials"
-    asset_dir.mkdir(parents=True, exist_ok=True)
-    raw_path = asset_dir / f"{symbol.split("-")[-1]}.json"
-
-    if raw_path.exists():
-        print(f"File already exists: {raw_path}")
-        with open(raw_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            messages = data.get("financial_data", [])
-        return messages
+def get_financials(client, driver, symbol: str) -> list:
+    key = f"tv_financials/{symbol.split('-')[-1]}.json"
 
     url = f"https://www.tradingview.com/symbols/{symbol}"
     print(f"-> Loading: {url}")
@@ -63,13 +56,14 @@ def get_financials(driver, symbol: str) -> list:
 
     messages = driver.execute_script("return window.__wsMessages || [];")
 
-    with open(raw_path, "w", encoding="utf-8") as f:
-        json.dump({"financial_data": messages}, f, indent=2, ensure_ascii=False)
-    print(f"Full Scrape dump -> {raw_path}")
+    body = json.dumps({"financial_data": messages}, indent=2, ensure_ascii=False).encode("utf-8")
+    client.put_object(Bucket=BUCKET_SCRAPED, Key=key, Body=body, ContentType="application/json")
+    print(f"Uploaded -> {BUCKET_SCRAPED}/{key}")
     return messages
 
 def main():
-    symbols = get_symbols()
+    client = get_client()
+    symbols = get_symbols(client)
     driver = setup_driver()
 
     try:
@@ -78,7 +72,7 @@ def main():
             print(f"Symbol: {symbol}")
             print(f"{'═' * 50}")
 
-            messages = get_financials(driver, symbol)
+            messages = get_financials(client, driver, symbol)
             if not messages:
                 print("No financials captured")
             time.sleep(3)

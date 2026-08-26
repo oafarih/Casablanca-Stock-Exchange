@@ -73,6 +73,25 @@ def migrate_info_csv(client) -> None:
     client.upload_file(str(info_path), BUCKET_READY, "info.csv", ExtraArgs={"ContentType": "text/csv"})
     print(f"Uploaded {info_path.name} -> {BUCKET_READY}/info.csv")
 
+def migrate_financials(client) -> tuple[int, int]:
+    src_dir = ROOT_PATH / "data" / "raw" / "financials"
+    files = sorted(src_dir.glob("*.json")) if src_dir.exists() else []
+    print(f"Financials: found {len(files)} JSON file(s) in {src_dir}")
+
+    uploaded = skipped = 0
+    for f in files:
+        key = f"tv_financials/{f.name}"
+        if object_exists(client, BUCKET_SCRAPED, key):
+            skipped += 1
+            continue
+
+        client.upload_file(str(f), BUCKET_SCRAPED, key, ExtraArgs={"ContentType": "application/json"})
+        print(f"  Uploaded {f.name} -> {BUCKET_SCRAPED}/{key}")
+        uploaded += 1
+
+    print(f"Financials: {uploaded} uploaded, {skipped} already present")
+    return uploaded, skipped
+
 def _ensure_ohlcv_table(con, table: str) -> None:
     con.execute(f"""
         CREATE TABLE IF NOT EXISTS {table} (
@@ -160,6 +179,7 @@ def main():
     #migrate_monthly(client)
     #migrate_info_csv(client)
     #migrate_ohlcv(client)
+    #migrate_financials(client)
 
 
 if __name__ == "__main__":

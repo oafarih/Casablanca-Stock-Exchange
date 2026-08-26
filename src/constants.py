@@ -206,3 +206,204 @@ TABLE_TITLES_MONTHLY = {
         "ssttaattiissttiiqquueess ppaarr iinnssttrruummeenntt --mmaarrcchhee ddee bbllooccss--mmeennssuueell\n"
     ]
 }
+# Financials
+SYMBOLS_INDUSTRY = {
+    "ATW": "Banking", "BOA": "Banking", "BCP": "Banking",
+    "CIH": "Banking", "BCI": "Banking", "CDM": "Banking",
+    "CFG": "Banking", "SLF": "Banking", "EQD": "Banking",
+    "SAH": "Insurance", "WAA": "Insurance",
+    "ATL": "Insurance", "AFM": "Insurance",
+    "ADI": "Real_Estate", "ADH": "Real_Estate", "RDS": "Real_Estate",
+    "ARD": "Real_Estate", "BAL": "Real_Estate", "IMO": "Real_Estate",
+    "CAP": "Real_Estate", "MAB": "Real_Estate", "MLE": "Real_Estate",
+    "IAM": "Other", "MSA": "Other", "TQM": "Other", "CMG": "Other", "RIS": "Other",
+    "DHO": "Other", "ZDJ": "Other", "CTM": "Other", "STR": "Other", "MDP": "Other",
+    "AFI": "Other", "ALM": "Other", "CMA": "Other", "COL": "Other", "JET": "Other",
+    "LHM": "Other", "GTM": "Other", "TGC": "Other", "SID": "Other", "MNG": "Other",
+    "CMT": "Other", "SMI": "Other", "REB": "Other", "CRS": "Other", "CSR": "Other",
+    "DRI": "Other", "LES": "Other", "MUT": "Other", "UMR": "Other", "GAZ": "Other",
+    "TMA": "Other", "LBV": "Other", "SNA": "Other", "SRM": "Other", "FBR": "Other",
+    "NKL": "Other", "NEJ": "Other", "ATH": "Other", "AKT": "Other", "VCN": "Other",
+    "SOT": "Other", "PRO": "Other", "SBM": "Other", "OUL": "Other", "DWY": "Other",
+    "DYT": "Other", "HPS": "Other", "INV": "Other", "IBC": "Other", "MIC": "Other",
+    "S2M": "Other", "M2M": "Other", "SNP": "Other", "MOX": "Other", "AGM": "Other"
+}
+INCOME_STATEMENT_COLUMNS = {
+    "Banking": {
+        "statement": ["total_revenue", "oper_income", "net_income"],
+        "total_revenue": ["interest_income", "non_interest_income"],
+        "oper_income": ["total_revenue", "interest_expense", "non_interest_expense", "loan_loss_provision"],
+        "net_income": [
+            "oper_income", "non_oper_income", "unusual_expense_inc", "income_tax",
+            "discontinued_operations", "equity_in_earnings", "minority_interest_exp",
+            "after_tax_other_income"
+        ],
+    },
+    "Insurance": {
+        "statement": ["total_revenue", "oper_income", "net_income"],
+        "total_revenue": [
+            "interest_income", "premiums_earned", "total_investment_income",
+            "realized_gains", "operating_income_other"
+        ],
+        "oper_income": [
+            "total_revenue", "losses_claims_n_reserves", "sell_gen_admin_exp_total",
+            "other_oper_expense_total"
+        ],
+        "net_income": [
+            "oper_income", "total_non_oper_income", "income_tax", "discontinued_operations",
+            "equity_in_earnings", "minority_interest_exp", "after_tax_other_income"
+        ],
+    },
+    "Real_Estate": {
+        "statement": ["total_revenue", "oper_income", "net_income", "ebitda"],
+        "total_revenue": [
+            "rental_income", "investment_income", "interest_income", "operating_income_other",
+            "trading_account_income", "foreign_exchange_income", "trust_income"
+        ],
+        "oper_income": [
+            "total_revenue", "loan_loss_provision", "sell_gen_admin_exp_total",
+            "cost_of_goods", "other_oper_expense_total"
+        ],
+        "net_income": [
+            "oper_income", "non_oper_income", "interest_expense", "unusual_expense_inc",
+            "income_tax", "equity_in_earnings", "minority_interest_exp", "after_tax_other_income"
+        ],
+    },
+    "Other": {
+        "statement": ["total_revenue", "oper_income", "net_income", "ebitda"],
+        "total_revenue": ["total_revenue"],
+        "oper_income": [
+            "total_revenue", "dep_amort_exp_income_s", "cost_of_goods_excl_dep_amort",
+            "sell_gen_admin_exp_other", "other_oper_expense_total"
+        ],
+        "net_income": [
+            "oper_income", "total_non_oper_income", "income_tax", "discontinued_operations",
+            "equity_in_earnings", "minority_interest_exp", "after_tax_other_income"
+        ],
+    },
+}
+BALANCE_SHEET_COLUMNS = {
+    "Banking": {
+        "statement": [
+            "total_assets", "total_liabilities", "total_equity", "tier1_capital",
+            "risk_weighted_assets", "nonperf_loans"
+        ],
+        "total_assets": [
+            "cash_n_due_f_banks", "total_investments_banks", "loans_net",
+            "investments_in_unconcsolidate", "customer_liab_on_acceptances", "real_estate_assets",
+            "ppe_total_net", "interest_receivables", "deferred_tax_assests", "other_assets_incl_intang"
+        ],
+        "total_liabilities": [
+            "total_deposits", "total_debt", "provision_f_risks", "deferred_tax_liabilities",
+            "deferred_income_non_current", "other_liabilities_total"
+        ],
+        "total_equity": ["shrhldrs_equity", "minority_interest"],
+    },
+    "Insurance": {
+        "statement": ["total_assets", "total_liabilities", "total_equity", "net_debt"],
+        "total_assets": [
+            "cash_n_equivalents", "total_investments_banks", "premium_balance_receivables",
+            "ppe_total_net", "investments_in_unconcsolidate", "deferred_tax_assests",
+            "intangibles_net", "deferred_charges", "separate_variable_account",
+            "long_term_other_assets_total"
+        ],
+        "total_liabilities": [
+            "insurance_policy_liabilities", "long_term_debt", "short_term_debt",
+            "provision_f_risks", "deferred_tax_liabilities", "deferred_income_non_current",
+            "other_liabilities_total"
+        ],
+        "total_equity": ["shrhldrs_equity", "minority_interest"],
+    },
+    "Real_Estate": {
+        "statement": ["total_assets", "total_liabilities", "total_equity", "net_debt"],
+        "total_assets": [
+            "long_term_other_assets_total", "intangibles_net", "deferred_tax_assests",
+            "ppe_total_net", "investments_in_unconcsolidate", "total_investments_banks",
+            "total_receivables_net", "cash_n_short_term_invest"
+        ],
+        "total_liabilities": [
+            "other_liabilities_total", "deferred_income_non_current", "deferred_tax_liabilities",
+            "provision_f_risks", "total_debt", "total_deposits"
+        ],
+        "total_equity": ["shrhldrs_equity", "minority_interest"],
+    },
+    "Other": {
+        "statement": ["total_assets", "total_liabilities", "total_equity", "net_debt"],
+        "total_assets": [
+            "cash_n_short_term_invest", "total_receivables_net", "total_inventory",
+            "prepaid_expenses", "other_current_assets_total", "long_term_investments",
+            "ppe_total_net", "deferred_tax_assests", "intangibles_net", "deferred_charges",
+            "long_term_other_assets_total"
+        ],
+        "total_liabilities": [
+            "short_term_debt", "accounts_payable", "income_tax_payable", "dividends_payable",
+            "accrued_payroll", "deferred_income_current", "other_current_liabilities",
+            "long_term_debt", "provision_f_risks", "deferred_tax_liabilities",
+            "deferred_income_non_current", "other_liabilities_total"
+        ],
+        "total_equity": ["shrhldrs_equity", "minority_interest"],
+    },
+}
+CASH_FLOW_COLUMNS = {
+    "Banking": {
+        "statement": [
+            "cash_f_operating_activities", "cash_f_investing_activities",
+            "cash_f_financing_activities", "free_cash_flow"
+        ],
+        "cash_operating": ["funds_f_operations", "changes_in_working_capital"],
+        "cash_investing": [
+            "capital_expenditures", "purchase_sale_investments", "proceeds_f_loans",
+            "purchase_sale_business", "fed_home_advance_increase",
+            "other_investing_cash_flow_items_total"
+        ],
+        "cash_financing": [
+            "change_in_deposits", "issuance_of_stock_net", "issuance_of_debt_net",
+            "total_cash_dividends_paid", "other_financing_cash_flow_items_total"
+        ],
+    },
+    "Insurance": {
+        "statement": [
+            "cash_f_operating_activities", "cash_f_investing_activities",
+            "cash_f_financing_activities", "free_cash_flow"
+        ],
+        "cash_operating": ["funds_f_operations", "changes_in_working_capital"],
+        "cash_investing": [
+            "capital_expenditures", "purchase_sale_investments", "purchase_sale_business",
+            "other_investing_cash_flow_items_total"
+        ],
+        "cash_financing": [
+            "issuance_of_stock_net", "issuance_of_debt_net", "total_cash_dividends_paid",
+            "other_financing_cash_flow_items_total"
+        ],
+    },
+    "Real_Estate": {
+        "statement": [
+            "cash_f_operating_activities", "cash_f_investing_activities",
+            "cash_f_financing_activities", "free_cash_flow"
+        ],
+        "cash_operating": ["funds_f_operations", "changes_in_working_capital"],
+        "cash_investing": [
+            "capital_expenditures", "purchase_sale_investments", "purchase_sale_business",
+            "proceeds_f_loans", "other_investing_cash_flow_items_total"
+        ],
+        "cash_financing": [
+            "issuance_of_stock_net", "issuance_of_debt_net", "change_in_deposits",
+            "total_cash_dividends_paid", "other_financing_cash_flow_items_total"
+        ],
+    },
+    "Other": {
+        "statement": [
+            "cash_f_operating_activities", "cash_f_investing_activities",
+            "cash_f_financing_activities", "free_cash_flow"
+        ],
+        "cash_operating": ["funds_f_operations", "changes_in_working_capital"],
+        "cash_investing": [
+            "capital_expenditures", "purchase_sale_investments", "purchase_sale_business",
+            "other_investing_cash_flow_items_total"
+        ],
+        "cash_financing": [
+            "issuance_of_stock_net", "issuance_of_debt_net", "total_cash_dividends_paid",
+            "other_financing_cash_flow_items_total"
+        ],
+    },
+}
