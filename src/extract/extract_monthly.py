@@ -144,7 +144,7 @@ def process_asset_capitalization(tables: list[pd.DataFrame]) -> pd.DataFrame:
     df.insert(0, "Sector", sector_col)
     df.insert(1, "Instrument", instrument_col)
     df = (
-        df.loc[df["Instrument"].isin(ASSETS)]
+        df.loc[df["Instrument"].isin(ASSETS.values())]
         .drop(columns=["Secteur / Instrument", "Dernier cours en\nMAD"])
         .reset_index(drop=True)
     )
@@ -168,7 +168,7 @@ def process_asset_central_mkt(tables: list[pd.DataFrame]) -> pd.DataFrame:
         dfs.append(table)
 
     df = pd.concat(dfs).drop_duplicates(ignore_index=True)
-    df = df[df["Classe / Instrument"].isin(ASSETS)]
+    df = df[df["Classe / Instrument"].isin(ASSETS.values())]
     df = df.iloc[:, :-3]
     df.columns = ["Asset", "Transactions_Shares", "Transactions_MAD", "Transactions_Count"]
     for col in df.columns:
@@ -179,7 +179,7 @@ def process_asset_central_mkt(tables: list[pd.DataFrame]) -> pd.DataFrame:
 def process_asset_block_mkt(table: pd.DataFrame) -> pd.DataFrame:
     df = table.copy()
     df = check_columns(df, "Classe / Instrument").dropna(axis=1, how="all")
-    df = df[df["Classe / Instrument"].isin(ASSETS)]
+    df = df[df["Classe / Instrument"].isin(ASSETS.values())]
     df.columns = ["Asset", "Transactions_Shares", "Transactions_Count", "Transactions_MAD"]
     for col in df.columns:
         if col != "Asset":

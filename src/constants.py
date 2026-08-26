@@ -70,28 +70,28 @@ window.WebSocket = function(url, protocols) {
 };
 window.WebSocket.prototype = OrigWebSocket.prototype;
 """
-# Exracting
+# Bulletins
 NAME_CHANGE = {
-    "LafargeHolcim Maroc": "Holcim Maroc S.A", # changed in 2026-06-04
-    "ATLANTA": "ATLANTASANAD", # changed in 2020-10-21
-    "BMCE BANK": "BANK OF AFRICA", # changed in 2020-03-23
-    "TOTAL MAROC": "TOTALENERGIES MARKETING MAROC", # changed in 2021-10-26
-    "AGMA LAHLOU-TAZI": "AGMA", # changed in 2018-06-08
-    "SAHAM ASSURANCE": "SANLAM MAROC", # changed in 2022-06-24
-    "BRASSERIES DU MAROC": "SOCIETE DES BOISSONS DU MAROC" # changed in 2018-09-27
+    "AGMA LAHLOU-TAZI": "AGMA",                             # changed in 2018-06-08
+    "BRASSERIES DU MAROC": "SOCIETE DES BOISSONS DU MAROC", # changed in 2018-09-27
+    "BMCE BANK": "BANK OF AFRICA",                          # changed in 2020-03-23
+    "ATLANTA": "ATLANTASANAD",                              # changed in 2020-10-21
+    "TOTAL MAROC": "TOTALENERGIES MARKETING MAROC",         # changed in 2021-10-26
+    "SAHAM ASSURANCE": "SANLAM MAROC",                      # changed in 2022-06-24
+    "LafargeHolcim Maroc": "Holcim Maroc S.A"               # changed in 2026-06-04
 }
 ISIN_CHANGE = {
-    "MA0000011835": "MA0000012437", # BMCE BANK to BANK OF AFRICA changed in 2020-03-23
-    "MA0000011926": "MA0000012445", # ATTIJARIWAFA BANK changed in 2020-07-22
-    "MA0000011645": "MA0000012833", # SOTHEMA changed in 2021-07-13
-    "MA0000012502": "MA0000012833", # SOTHEMA changed in 2021-07-13
-    "MA0000011611": "MA0000012619", # HPS changed in 2023-10-09
-    "MA0000011447": "MA0000012593", # MED PAPER changed in 2022-12-07
-    "MA0000011843": "MA0000012700", # STOKVIS NORD AFRIQUE changed in 2024-10-21
-    "MA0000012692": "MA0000012700", # STOKVIS NORD AFRIQUE changed in 2024-10-21
-    "MA0000011058": "MA0000012866"  # MANAGEM changed in 2026-07-27
+    "MA0000011835": "MA0000012437", # changed in 2020-03-23 / BANK OF AFRICA
+    "MA0000011926": "MA0000012445", # changed in 2020-07-22 / ATTIJARIWAFA BANK
+    "MA0000011645": "MA0000012833", # changed in 2021-07-13 / SOTHEMA
+    "MA0000012502": "MA0000012833", # changed in 2021-07-13 / SOTHEMA
+    "MA0000011447": "MA0000012593", # changed in 2022-12-07 / MED PAPER
+    "MA0000011611": "MA0000012619", # changed in 2023-10-09 / HPS
+    "MA0000011843": "MA0000012700", # changed in 2024-10-21 / STOKVIS NORD AFRIQUE
+    "MA0000012692": "MA0000012700", # changed in 2024-10-21 / STOKVIS NORD AFRIQUE
+    "MA0000011058": "MA0000012866"  # changed in 2026-07-27 / MANAGEM
 }
-ISINS = {
+ASSETS = {
     'MA0000010951': 'AFRIQUIA GAZ',         'MA0000012585': 'AKDITAL',                 'MA0000011819': 'ALLIANCES',
     'MA0000011710': 'ATLANTASANAD',         'MA0000012445': 'ATTIJARIWAFA BANK',       'MA0000012437': 'BANK OF AFRICA',
     'MA0000011884': 'BCP',                  'MA0000010811': 'BMCI',                    'MA0000010381': 'CDM',
@@ -119,34 +119,18 @@ ISINS = {
     'MA0000010944': 'AGMA',                 'MA0000011934': 'COLORADO',                'MA0000012536': 'DISTY TECHNOLOGIES',
     'MA0000011579': 'INVOLYS',              'MA0000012163': 'MICRODATA',               'MA0000012858': 'T2S GROUP HOLDING'
 }
-ASSETS = [
-    'AFMA', 'AFRIC INDUSTRIES SA', 'AFRIQUIA GAZ', 'AGMA', 'AKDITAL', 'ALLIANCES',
-    'ALUMINIUM DU MAROC', 'ARADEI CAPITAL', 'ATLANTASANAD', 'ATTIJARIWAFA BANK',
-    'AUTO HALL', 'AUTO NEJMA', 'BALIMA', 'BANK OF AFRICA', 'BCP', 'BMCI',
-    'CARTIER SAADA', 'CASH PLUS S.A', 'CDM', 'CFG BANK', 'CIH', 'CIMENTS DU MAROC',
-    'CMGP GROUP', 'COLORADO', 'COSUMAR', 'CTM', 'DARI COUSPATE', 'DELTA HOLDING',
-    'DISTY TECHNOLOGIES', 'DISWAY', 'DOUJA PROM ADDOHA', 'ENNAKL', 'EQDOM',
-    'FENIE BROSSETTE', 'HPS', 'IB MAROC.COM', 'IMMORENTE INVEST', 'INVOLYS',
-    'ITISSALAT AL-MAGHRIB', 'JET CONTRACTORS', 'LABEL VIE', 'LESIEUR CRISTAL',
-    'Holcim Maroc S.A', 'M2M Group', 'MAGHREB OXYGENE', 'MAGHREBAIL',
-    'MANAGEM', 'MAROC LEASING', 'MED PAPER', 'MICRODATA', 'MINIERE TOUISSIT',
-    'MUTANDIS SCA', 'OULMES', 'PROMOPHARM S.A.', 'REALISATIONS MECANIQUES',
-    'REBAB COMPANY', 'RESIDENCES DAR SAADA', 'RISMA', 'S.M MONETIQUE', 'SALAFIN',
-    'SANLAM MAROC', 'SGTM S.A', 'SMI', 'SNEP', 'SOCIETE DES BOISSONS DU MAROC',
-    'SODEP-Marsa Maroc', 'SONASID', 'SOTHEMA', 'STOKVIS NORD AFRIQUE',
-    'STROC INDUSTRIE', 'T2S GROUP HOLDING', 'TAQA MOROCCO', 'TGCC S.A',
-    'TOTALENERGIES MARKETING MAROC', 'UNIMER', 'VICENNE', 'WAFA ASSURANCE', 'ZELLIDJA S.A'
-]
-REMOVED_ASSETS = [
-    "CENTRALE DANONE",
-    "HOLCIM ( Maroc )",
-    "LYDEC",
-    "NEXANS MAROC",
-    "DELATTRE LEVIVIER MAROC",
-    "AXA CREDIT",
-    "TIMAR",
-    "TASLIF"
-]
+REMOVED_ASSETS = {
+    "MA0000010639": "DIAC SALAF",              # suspended in 2013-03-15 / Judicial liquidation order
+    "MA0000010803": "SAMIR",                   # suspended in 2015-08-06 / Judicial liquidation order
+    "MA0000011777": "DELATTRE LEVIVIER MAROC", # suspended in 2023-01-10 / Judicial liquidation order
+    "MA0000012049": "CENTRALE DANONE",         # delisted in 2022-06-27 / Public buyout by Compagnie Gervais Danone
+    "MA0000010332": "HOLCIM ( Maroc )",        # delisted in 2016-08-11 / Merger with Lafarge Ciments
+    "MA0000011439": "LYDEC",                   # delisted in 2022-12-30 / Acquisition by Veolia
+    "MA0000011140": "NEXANS MAROC",            # delisted in 2021-12-13 / Public buyout by NEXANS Participations
+    "MA0000010464": "AXA CREDIT",              # delisted in 2017-10-13 / Public buyout by AXA Assurance
+    "MA0000011686": "TIMAR",                   # delisted in 2024-06-10 / Acquisition by Financière Clasquin Euromed
+    "MA0000012064": "TASLIF"                   # delisted in 2019-02-06 / Merger with SALAFIN
+}
 INDEXES = [
     'MASI', 'MASI RENTABILITE BRUT', 'MASI RENTABILITE NET', 'MASI (USD)', 'MASI (EUR)',
     'MASI 20', 'MASI MID AND SMALL CAP', 'MASI ESG', 'MASI AGROALIMENTAIRE / PRODUCTION', 'MASI ASSURANCES',
