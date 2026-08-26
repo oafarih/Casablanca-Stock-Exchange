@@ -1,9 +1,14 @@
+import io
 import time
 
+import duckdb
 import pandas as pd
+from botocore.exceptions import ClientError
 from tvDatafeed import TvDatafeed, Interval
 
-from src.constants import DATA_PATH, DELAY_TV
+from src.constants import ROOT_PATH, BUCKET_READY
+from src.storage.client import get_client
+from src.storage.warehouse import pull_warehouse, push_warehouse
 
 def tv_get_hist(
         tv: TvDatafeed,
@@ -43,8 +48,90 @@ def tv_get_hist(
     )
     return None
 
+def load_info_csv(client) -> pd.DataFrame:
+    try:
+        info_bytes = client.get_object(Bucket=BUCKET_READY, Key="info.csv")["Body"].read()
+    except ClientError as e:
+        error_code = e.response.get("Error", {}).get("Code", "")
+        if error_code in ("404", "NoSuchKey", "NotFound"):
+            raise RuntimeError(
+                f"{BUCKET_READY}/info.csv not found. Run `python -m src.storage.migrate_raw` "
+                "first to upload it."
+            ) from e
+        raise
+    return pd.read_csv(io.BytesIO(info_bytes))
+
+def ensure_table(con, table: str) -> None:
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {table} (
+            Symbol VARCHAR,
+            Exchange VARCHAR,
+            Asset VARCHAR,
+            Time DATE,
+            Open DOUBLE,
+            High DOUBLE,
+            Low DOUBLE,
+            Close DOUBLE,
+            Volume DOUBLE
+        )
+    """)
+
+def latest_date_for_symbol(con, table: str, symbol: str):
+    row = con.execute(f"SELECT MAX(Time) FROM {table} WHERE Symbol = ?", [symbol]).fetchone()
+    return row[0] if row else None
+
+def upsert_symbol_data(con, table: str, symbol: str, df: pd.DataFrame) -> bool:
+    if df.empty:
+        return False
+    times = df["Time"].tolist()
+    placeholders = ",".join(["?"] * len(times))
+    con.execute(
+        f"DELETE FROM {table} WHERE Symbol = ? AND Time IN ({placeholders})",
+        [symbol, *times],
+    )
+    con.execute(f"INSERT INTO {table} SELECT * FROM df")
+    return True
+
+def fetch_symbol(
+        tv: TvDatafeed,
+        con,
+        table: str,
+        exchange: str,
+        symbol: str,
+        asset: str,
+        col_rename: dict,
+    ) -> bool:
+    latest_date = latest_date_for_symbol(con, table, symbol)
+    today = pd.to_datetime('today').date()
+    n_bars = 5000 if latest_date is None else max((today - latest_date).days, 1)
+
+    df = tv_get_hist(tv, symbol=symbol, exchange=exchange, interval=Interval.in_daily, n_bars=n_bars)
+    if df is None or df.empty:
+        print(f"Failed to retrieve data for {symbol} after several retries. Skipping.")
+        return False
+
+    if 'symbol' in df.columns:
+        df = df.reset_index().drop(columns='symbol')
+    else:
+        df = df.reset_index()
+
+    df = df.rename(columns=col_rename)
+    df['Time'] = pd.to_datetime(df['Time']).dt.date
+    df = df.drop_duplicates(subset=['Time']).sort_values('Time')
+
+    df['Symbol'] = symbol
+    df['Exchange'] = exchange
+    df['Asset'] = asset
+    df = df[["Symbol", "Exchange", "Asset", "Time", "Open", "High", "Low", "Close", "Volume"]]
+
+    return upsert_symbol_data(con, table, symbol, df)
+
 def main():
-    data_path = DATA_PATH / "raw" / "ohlcv"
+    WAREHOUSE_NAME = "tv_ohlcv"
+    TYPE_INFO = {
+        "stocks": "fact_stock_ohlcv",
+        "indices": "fact_index_ohlcv",
+    }
     col_rename = {
         'datetime': 'Time',
         'open': 'Open',
@@ -54,61 +141,38 @@ def main():
         'volume': 'Volume'
     }
 
+    client = get_client()
+    df_info = load_info_csv(client)
+
+    pull_warehouse(client, WAREHOUSE_NAME, BUCKET_READY)
+    con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb"))
+    for table in TYPE_INFO.values():
+        ensure_table(con, table)
+
+    changed = False
+
     tv = TvDatafeed()
-    stock_path = data_path / "stocks"
-    index_path = data_path / "indices"
-    stock_path.mkdir(parents=True, exist_ok=True)
-    index_path.mkdir(parents=True, exist_ok=True)
-    df_info = pd.read_csv(data_path / "info.csv")
 
     for info in df_info.to_dict(orient='records'):
         exchange = info["Exchange"]
         symbol = info["Symbol"]
         type_ = info["Type"]
-        print(info["Asset"])
-        if type_ == 'Stock':
-            symbol_path = stock_path / f'{symbol}.csv'
-        elif type_ == 'Index':
-            symbol_path = index_path / f'{symbol}.csv'
-        else:
+        asset = info["Asset"]
+
+        if type_ not in TYPE_INFO:
             continue
 
-        if symbol_path.exists():
-            old_df = pd.read_csv(symbol_path)
-            old_df['Time'] = pd.to_datetime(old_df['Time']).dt.date
-            latest_date = old_df['Time'].max()
-            today = pd.to_datetime('today').date()
-            n_bars = max((today - latest_date).days, 1)
-            new_df = tv_get_hist(tv, symbol=symbol, exchange=exchange, interval=Interval.in_daily, n_bars=n_bars)
-            if new_df is None or new_df.empty:
-                print(f"Failed to retrieve data for {symbol} after several retries. Skipping.")
-                continue
-            if 'symbol' in new_df.columns:
-                new_df = new_df.reset_index().drop(columns='symbol')
-            else:
-                new_df = new_df.reset_index()
-            new_df = new_df.rename(columns=col_rename)
-            new_df['Time'] = pd.to_datetime(new_df['Time']).dt.date
-            combined_df = pd.concat([old_df, new_df], ignore_index=True)
-            combined_df = combined_df.drop_duplicates(subset=['Time'])
-            combined_df = combined_df.sort_values('Time')
-            combined_df.to_csv(symbol_path, index=False)
-            time.sleep(DELAY_TV)
-        else:
-            df = tv_get_hist(tv, symbol=symbol, exchange=exchange, interval=Interval.in_daily, n_bars=5000)
-            if df is None or df.empty:
-                print(f"Failed to retrieve data for {symbol} after several retries. Skipping.")
-                continue
-            if 'symbol' in df.columns:
-                df = df.reset_index().drop(columns='symbol')
-            else:
-                df = df.reset_index()
-            df = df.rename(columns=col_rename)
-            df['Time'] = pd.to_datetime(df['Time']).dt.date
-            df.drop_duplicates(subset=['Time'], inplace=True)
-            df = df.sort_values('Time')
-            df.to_csv(symbol_path, index=False)
-            time.sleep(DELAY_TV)
+        print(asset)
+        wrote = fetch_symbol(tv, con, TYPE_INFO[type_], exchange, symbol, asset, col_rename)
+        changed = changed or wrote
+        time.sleep(2.0)
+
+    con.close()
+
+    if changed:
+        push_warehouse(client, WAREHOUSE_NAME, BUCKET_READY)
+    else:
+        print("Nothing new — warehouse file not re-uploaded.")
 
 if __name__ == "__main__":
     main()
