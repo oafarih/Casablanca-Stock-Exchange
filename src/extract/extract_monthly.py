@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import pdfplumber
 
-from src.constants import Path, DATA_PATH, ASSETS, INDEXES, SECTORS, SEGMENTS, TABLE_TITLES_MONTHLY
+from src.constants import Path, ROOT_PATH, ASSETS, INDEXES, SECTORS, SEGMENTS, TABLE_TITLES_MONTHLY
 
 def get_tables_and_text(pdf_path: Path) -> tuple[dict[int, list[pd.DataFrame]], dict[int, str]]:
     tables: dict[int, list[pd.DataFrame]] = {}

@@ -1,12 +1,3 @@
-"""
-Scrape Bourse News (boursenews.ma) marchés listings and full article pages.
-
-Writes a single JSON array: one object per article with listing + article fields
-merged. When limiting to N new articles, URLs already in that file are skipped.
-"""
-
-from __future__ import annotations
-
 import json
 import re
 import time
@@ -15,7 +6,7 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
-from src.constants import DATA_PATH, HEADERS_BOURSE_NEWS
+from src.constants import ROOT_PATH, HEADERS_BOURSE_NEWS
 
 def normalize_url(url: str) -> str:
     if not url:
@@ -313,7 +304,7 @@ def run(
     print(f"\nSaved {len(merged)} total ({len(fetched)} new this run) -> {output}")
 
 if __name__ == "__main__":
-    OUTPUT = DATA_PATH / "raw" / "news" / "boursenews.json"
+    OUTPUT = ROOT_PATH / "data" / "raw" / "news" / "boursenews.json"
     SCRAPE_ALL = False
     MAX_NEW_ARTICLES = 100
     START_PAGE = 1

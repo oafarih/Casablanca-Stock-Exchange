@@ -1,11 +1,12 @@
 
-from pathlib import Path
-
 # Paths
-DATA_PATH = Path(__file__).resolve().parents[1] / "data"
+from pathlib import Path
+ROOT_PATH = Path(__file__).resolve().parents[1]
+# Buckets
+BUCKET_SCRAPED = "cse-scraped"
+BUCKET_EXTRACTED = "cse-extracted"
+BUCKET_READY = "cse-ready"
 # Scraping
-DELAY_TV = 2.0
-DELAY_CSE = 0.5
 HEADERS_CSE = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "

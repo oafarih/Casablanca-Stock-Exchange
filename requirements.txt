@@ -8,4 +8,8 @@ seaborn==0.13.2
 selenium==4.43.0,
 webdriver-manager==4.0.2,
 beautifulsoup4==4.14.3,
+boto3==1.43.78
+python-dotenv==1.2.3
+duckdb==1.5.5
+moto==5.2.3
 #uv pip install --upgrade --no-cache-dir git+https://github.com/rongardF/tvdatafeed.git

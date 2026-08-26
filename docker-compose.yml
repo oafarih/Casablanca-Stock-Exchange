@@ -1,0 +1,40 @@
+services:
+  buckets:
+    image: pgsty/silo:latest
+    container_name: cse-buckets
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${BUCKETS_ROOT_USER:?set BUCKETS_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${BUCKETS_ROOT_PASSWORD:?set BUCKETS_ROOT_PASSWORD in .env}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - ./data/database:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  buckets-init:
+    image: minio/mc:latest
+    container_name: cse-buckets-init
+    depends_on:
+      buckets:
+        condition: service_healthy
+    environment:
+      BUCKETS_ROOT_USER: ${BUCKETS_ROOT_USER:?set BUCKETS_ROOT_USER in .env}
+      BUCKETS_ROOT_PASSWORD: ${BUCKETS_ROOT_PASSWORD:?set BUCKETS_ROOT_PASSWORD in .env}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://buckets:9000 \"$$BUCKETS_ROOT_USER\" \"$$BUCKETS_ROOT_PASSWORD\" &&
+      for b in cse-scraped cse-extracted cse-ready; do
+        mc mb --ignore-existing local/\$$b &&
+        mc version enable local/\$$b &&
+        echo \"\$$b bucket ready, versioning enabled.\";
+      done
+      "
+    restart: "no"
