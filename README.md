@@ -1,6 +1,6 @@
 # Casablanca Stock Exchange — data toolkit
 
-Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily and monthly PDF bulletins from the exchange’s media site, structured CSV extracts, and optional daily OHLCV history via TradingView.
+Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily and monthly PDF bulletins from the exchange's media site, structured DuckDB extracts, and optional daily OHLCV history via TradingView.
 
 ---
 
@@ -8,11 +8,11 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 
 | Stage | Role |
 |--------|------|
-| **Download PDFs** | Fetches official French daily bulletins (`BCFR_YYYYMMDD`) and monthly statistic reports from [Casablanca Bourse media](https://media.casablanca-bourse.com/). |
-| **Extract tables** | Parses those PDFs with `pdfplumber` and writes clean CSVs (prices, volumes, indices, sectors, segments, etc.). |
-| **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by a local `info.csv` manifest. |
+| **Download PDFs** | Fetches official French daily bulletins (`BCFR_YYYYMMDD`) and monthly statistic reports from [Casablanca Bourse media](https://media.casablanca-bourse.com/), uploaded straight to object storage. |
+| **Extract tables** | Parses those PDFs with `pdfplumber` and loads structured rows into a DuckDB warehouse (prices, transactions, index closes). |
+| **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by an `info.csv` manifest, into two more DuckDB warehouses (stocks, indices). |
 
-The codebase encodes the exchange’s naming conventions (listed companies, MASI family indices, sectors, segments) in `src/constants.py` so parsers can validate and align rows with official terminology.
+The codebase encodes the exchange's naming conventions (listed companies, MASI family indices, sectors, segments) in `src/constants.py` so parsers can validate and align rows with official terminology.
 
 ---
 
@@ -23,18 +23,135 @@ The `data/` directory is **gitignored**; create it locally. Typical layout after
 ```
 data/
 ├── raw/
-│   ├── daily/          # *_daily_report.pdf
-│   └── monthly/        # *_monthly_report.pdf
-├── extracted/
-│   ├── daily/          # per-report folders → asset_ohlc.csv, asset_transactions.csv, index_close.csv
-│   └── monthly/        # masi_price, index_ohlc, sector_volume, etc.
-└── ohlcv/
-    ├── info.csv        # columns: exchange, symbol, type (Stock|Index), label — used by scrape_tv
-    ├── stocks/
-    └── indices/
+│   ├── daily/     # *_daily_report.pdf — legacy local copies; scraper no longer writes here
+│   ├── monthly/   # *_monthly_report.pdf — still the live path for extract_monthly.py
+│   └── ohlcv/
+│       ├── info.csv   # columns: Exchange, Symbol, Type (stocks|indices), Asset, Sector, Sector_Abbreviation
+│       ├── stocks/    # legacy per-symbol CSVs; scrape_tv.py no longer reads/writes here
+│       └── indices/   # legacy per-symbol CSVs; scrape_tv.py no longer reads/writes here
+├── warehouse/     # local DuckDB files, see below
+└── database/      # buckets container's on-disk data, see below
 ```
 
-Paths are defined in `src/constants.py` (`DATA_PATH` → `data/` at the repo root).
+Two more subdirectories, alongside `raw/`, hold local state that isn't Python-script-managed
+input data:
+
+- `data/warehouse/` — local DuckDB files, one per named warehouse, each synced to a bucket at
+  the start/end of the script that owns it: `daily_bulletins.duckdb` ↔ `cse-extracted`,
+  `tv_ohlcv.duckdb` ↔ `cse-ready`. See `src/storage/warehouse.py`.
+- `data/database/` — the buckets container's own on-disk data (see "Storage backend" below).
+
+Paths are defined in `src/constants.py`: `ROOT_PATH` is the repo root; everything else
+(`data/raw/...`, `data/warehouse/...`) is built from it per-script rather than centralized in one
+constant.
+
+---
+
+## Storage backend
+
+The architecture stores raw bulletin PDFs and derived DuckDB warehouses in S3-compatible
+object storage rather than plain local files, so they get versioning/integrity checks and are
+portable to real S3 later with just a config change. This project uses
+[**Silo**](https://silo.pgsty.com) (`pgsty/silo`) — a community-maintained, actively-updated
+fork of MinIO — since MinIO's own Community Edition was discontinued/archived in early 2026.
+
+### Bring it up
+
+Create `.env` in the repo root (gitignored) with:
+
+```bash
+BUCKETS_ROOT_USER=cse_admin
+BUCKETS_ROOT_PASSWORD=<a long random password>
+BUCKETS_ENDPOINT=http://localhost:9000
+```
+
+Then:
+
+```bash
+docker compose up -d
+```
+
+This starts two containers:
+
+- **`buckets`** (container `cse-buckets`) — the object store itself. S3 API on
+  `http://localhost:9000`, admin console on `http://localhost:9001` (log in with the
+  credentials from `.env`).
+- **`buckets-init`** (container `cse-buckets-init`) — a one-shot job that waits for `buckets`
+  to be healthy, then creates the buckets below (each with versioning enabled) and exits.
+  Safe to re-run — existing buckets are skipped, not recreated.
+
+| Bucket | Holds |
+|---|---|
+| `cse-scraped` | Raw daily/monthly bulletin PDFs, under `daily_bulletins/` and `monthly/`. Immutable source of truth. |
+| `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated tables extracted from the daily PDFs. |
+| `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it. |
+
+All are versioned for the same reason: an accidental overwrite or a bad pipeline run is
+recoverable, not destructive. To add or rename a bucket later, edit the `for b in ...` list in
+the `buckets-init` service's `entrypoint` in `docker-compose.yml`.
+
+> If you're coming from an earlier version of this setup: the compose services were renamed
+> from `silo`/`silo-init` to `buckets`/`buckets-init`, credentials from `SILO_ROOT_USER` /
+> `SILO_ROOT_PASSWORD` to `BUCKETS_ROOT_USER` / `BUCKETS_ROOT_PASSWORD`, and the `cse-constants`
+> bucket was dropped. If you had data under the old `cse-scraped/daily/...` key prefix (before
+> it became `daily_bulletins/`) or in `cse-constants`, that's now orphaned — worth a manual
+> cleanup via the console at `:9001`.
+
+### Persistence
+
+Data is bind-mounted to `./data/database` on disk (not an anonymous Docker volume), so:
+
+- Stopping Docker, closing your laptop, or restarting later — your files are untouched.
+- `docker compose down` (without `-v`) — same; the bind-mounted folder isn't part of what
+  gets torn down.
+- The only ways to lose data are deleting `./data/database` yourself, or running
+  `docker compose down -v` (there's no named volume here to remove, but as a habit: don't).
+
+Because it's a real folder on disk rather than a Docker-managed volume, it's straightforward
+to back up (`rsync`, Time Machine, etc.) independently of Docker.
+
+### Migrating existing local files into the buckets
+
+```bash
+python -m src.storage.migrate_raw
+```
+
+`main()` runs three things:
+
+1. `migrate_daily()` — uploads `data/raw/daily/YYYY-MM-DD_daily_report.pdf` →
+   `cse-scraped/daily_bulletins/YYYY-MM-DD_daily_report.pdf`, skipping anything already
+   uploaded. It only copies — local files under `data/raw/` are left in place, so verify the
+   bucket looks right before deleting anything locally yourself. `migrate_monthly()` exists in
+   the same file but isn't currently called from `main()`.
+2. `migrate_info_csv()` — uploads `data/raw/ohlcv/info.csv` → `cse-ready/info.csv`,
+   **always overwriting** whatever's already there (unlike the PDF migrations, there's no
+   skip-if-exists check, since `info.csv` is a hand-maintained manifest that changes over
+   time, not immutable historical data). Run this manually whenever you've edited `info.csv`
+   locally and want the bucket's shared copy to catch up — `scrape_tv.py` no longer uploads it
+   on every run, only reads the local file.
+3. `migrate_ohlcv()` — **run this once, before ever running `scrape_tv.py`.** It consolidates
+   the legacy per-symbol CSVs under `data/raw/ohlcv/stocks/<SYMBOL>.csv` and
+   `data/raw/ohlcv/indices/<SYMBOL>.csv` (written by an older, pre-DuckDB version of
+   `scrape_tv.py`) into a single warehouse file, `data/warehouse/tv_ohlcv.duckdb` — stocks into its
+   `fact_stock_ohlcv` table, indices into `fact_index_ohlcv` — looking up each symbol's
+   `Exchange`/`Asset` from `info.csv`, and uploads it to `cse-ready`. `scrape_tv.py`
+   pulls/pushes that exact same file, so it appends new trading days onto this migrated
+   history instead of starting fresh. Safe to re-run: if a table already has rows (locally or
+   in the bucket copy), that type is skipped rather than duplicating data.
+
+### Notes
+
+- `src/storage/client.py`'s `get_client()` builds a boto3 `s3` client from `BUCKETS_ENDPOINT`,
+  `BUCKETS_ROOT_USER`, and `BUCKETS_ROOT_PASSWORD` in `.env` — **all three are required, there's
+  no default endpoint** (unlike the setup's first version, which defaulted to
+  `http://localhost:9000`). Any script that needs to read or write a bucket should import
+  `get_client()` from there rather than building its own client.
+- Container env vars are still `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` — Silo kept MinIO's
+  env var names and S3 protocol unchanged, only the image/binary name changed.
+  `docker-compose.yml` maps `BUCKETS_ROOT_USER`/`BUCKETS_ROOT_PASSWORD` from `.env` onto those
+  internally.
+- `docker-compose.yml` pins `pgsty/silo` (not the older `pgsty/minio` image name) since that's
+  the name receiving primary updates going forward.
 
 ---
 
@@ -43,42 +160,83 @@ Paths are defined in `src/constants.py` (`DATA_PATH` → `data/` at the repo roo
 ### 1. Download official PDFs (`src/scrape/scrape_cse.py`)
 
 - **Daily**: attempts weekdays from the **first day of the current month** through today (skips weekends).
-- **Monthly**: walks months up to the latest completed report month and tries several URL patterns the site has used over time.
-
-When executed as a script, it runs **both** daily and monthly download routines in sequence. You can also import `main(timeframe="daily")` or `main(timeframe="monthly")` from another module.
+- **Monthly**: walks months up to the latest completed report month (only called if you
+  uncomment the `main(timeframe="monthly")` line — daily-only is the current default).
 
 ```bash
 python -m src.scrape.scrape_cse
 ```
 
-PDFs are saved under `data/raw/daily/` and `data/raw/monthly/`. Existing files are skipped.
+Requires the buckets container running (`docker compose up -d`) and a valid `.env` — PDFs are
+uploaded straight to `cse-scraped/daily_bulletins/YYYY-MM-DD_daily_report.pdf` and
+`cse-scraped/monthly/YYYY-MM_monthly_report.pdf`. Dates/months already in the bucket are
+skipped.
 
-### 2. Extract CSVs from PDFs
+### 2. Extract structured data from PDFs
 
-**Daily bulletins** → `data/extracted/daily/<pdf_stem>/`:
+**Daily bulletins** (`src/extract/extract_daily.py`) — reads PDFs from
+`cse-scraped/daily_bulletins/` and loads rows into a DuckDB warehouse synced with
+`cse-extracted`:
 
 ```bash
 python -m src.extract.extract_daily
 ```
 
-**Monthly reports** → `data/extracted/monthly/<pdf_stem>/`:
+What it does, in order:
+
+1. Downloads `cse-extracted/daily_bulletins.duckdb` to `data/warehouse/daily_bulletins.duckdb` if
+   no local copy exists yet (so a fresh clone/machine picks up prior history instead of
+   starting empty and re-extracting everything).
+2. Lists every PDF under `cse-scraped/daily_bulletins/`, and skips any already recorded in the
+   warehouse's `_ingested_daily` tracking table.
+3. For each new PDF: downloads its bytes from the bucket and inserts rows into three tables —
+   `fact_asset_ohlc`, `fact_asset_transactions`, `fact_index_close`.
+4. If anything new was ingested, uploads the updated `daily_bulletins.duckdb` back to
+   `cse-extracted`. Bucket versioning keeps the previous copy recoverable.
+
+**Monthly reports** (`src/extract/extract_monthly.py`) — **not yet updated**, still reads
+from local `data/raw/monthly/` and writes CSVs to `data/extracted/monthly/`.
 
 ```bash
 python -m src.extract.extract_monthly
 ```
 
-Each script processes every `*.pdf` in the corresponding `data/raw/...` folder and **skips** dates that already have an output directory.
+> **Note:** there's no parallel/multiprocess mode for the daily extractor. DuckDB is a
+> single-writer embedded database — multiple processes can't safely insert into the same local
+> `.duckdb` file concurrently. At this project's scale (a few thousand daily bulletins total),
+> running sequentially is fine; PDF parsing and the network fetch dominate the time, not the
+> DB insert.
 
-### 3. Optional: TradingView daily bars (`src/scrape/scrape_tv.py`)
+### 3. TradingView OHLCV history (`src/scrape/scrape_tv.py`)
 
-1. Add `data/ohlcv/info.csv` with the symbols you need (exchange, symbol, type, human-readable name).
-2. Run:
+> **Run `python -m src.storage.migrate_raw` first** if you have legacy per-symbol CSVs under
+> `data/raw/ohlcv/stocks/` or `data/raw/ohlcv/indices/` — its `migrate_ohlcv()` step seeds
+> `stocks_tv.duckdb`/`indices_tv.duckdb` with that history so this script builds on it instead
+> of starting from scratch. See "Migrating existing local files into the buckets" above.
 
 ```bash
 python -m src.scrape.scrape_tv
 ```
 
-First run requests a long history (`n_bars=5000`); later runs append only new trading days per symbol.
+Reads `cse-ready/info.csv` straight from the bucket (columns: `Exchange`, `Symbol`, `Type`,
+`Asset`, `Sector`, `Sector_Abbreviation` — `Type` is `stocks` or `indices`) to know which
+symbols to pull — not the local `data/raw/ohlcv/info.csv` copy, so this always runs against
+the shared canonical manifest, including on a machine that never had that file locally. Then:
+
+1. Downloads `cse-ready/tv_ohlcv.duckdb` to `data/warehouse/` if no local copy exists yet.
+2. For each symbol, pulls daily bars via `tvDatafeed` into whichever table matches its
+   `Type` — `fact_stock_ohlcv` or `fact_index_ohlcv`, both shaped
+   `(Symbol, Exchange, Asset, Time, Open, High, Low, Close, Volume)`. The first pull for a
+   symbol requests `n_bars=5000`; later runs compute `n_bars` from the latest date already on
+   file for that symbol, so only new trading days are fetched. Existing rows for any
+   overlapping dates are deleted and reinserted rather than duplicated.
+3. Uploads `tv_ohlcv.duckdb` back to `cse-ready` — only if at least one symbol actually got
+   new rows this run.
+
+If `cse-ready/info.csv` doesn't exist yet, this fails fast with a clear error pointing at
+`python -m src.storage.migrate_raw` — run that first (see above). And since this reads the
+bucket copy, editing your local `info.csv` has no effect on the next `scrape_tv.py` run until
+you run `migrate_raw` again to push the edit up.
 
 ---
 
@@ -86,4 +244,3 @@ First run requests a long history (`n_bars=5000`); later runs append only new tr
 
 - **French PDF quirks**: Section titles are matched in normalized form (including duplicated-letter artifacts that sometimes appear in extracted text), so parsers stay robust across bulletin versions.
 - **TLS**: The CSE downloader may use `verify=False` for HTTPS in line with common scraping setups; tighten this if you pin certificates in your environment.
-- **Rate limiting**: `DELAY_CSE` and `DELAY_TV` in `src/constants.py` throttle requests between downloads and TradingView calls.
