@@ -297,12 +297,16 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         "Price",
         "Quantity",
         "Quantity_MAD",
-        "Number_of_Contracts"
+        "Number_of_Contracts",
+        "Market"
     ]
-    _BREAK_TITLE = [
-        "TOTAL GENERAL",
+    _END_TITLE = "TOTAL GENERAL"
+    _MARKET_TITLE = {
+        "MARCHE CENTRAL": "Central",
+        "MARCHE DE BLOCS": "Block",
+    }
+    _SKIP_TITLE = [
         "OBLIGATIONS",
-        "MARCHE DE BLOCS",
         "DROITS",
         "TRANSFERTS",
         "OFFRE PUBLIQUE D'ACHAT",
@@ -320,20 +324,34 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
 
     rows: list[dict] = []
     warnings_list: list[tuple[str, str]] = []
+    market: str | None = None
 
     for line in text.split("\n"):
         line = line.strip()
         if not line:
             continue
 
-        if any(title in line for title in _BREAK_TITLE):
+        if _END_TITLE in line:
             break
+
+        matched_market = next((m for title, m in _MARKET_TITLE.items() if title in line), None)
+        if matched_market is not None:
+            market = matched_market
+            continue
+
+        if any(title in line for title in _SKIP_TITLE):
+            market = None
+            continue
+
+        if market is None:
+            continue
 
         result = format_transactions_numbers(line)
         if result is None:
             continue
 
         warn = result.pop("_parse_warning", None)
+        result["Market"] = market
         rows.append(result)
         if warn:
             warnings_list.append((result.get("Asset", "?"), warn))
@@ -350,7 +368,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
     for col in ("Price", "Quantity", "Quantity_MAD", "Number_of_Contracts"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    return df
+    return df[_TRANSACTIONS_FULL_COLS]
 
 def process_index_close(text: str) -> pd.DataFrame:
     rows = []
@@ -405,6 +423,7 @@ def ensure_tables(con) -> None:
             Quantity DOUBLE,
             Quantity_MAD DOUBLE,
             Number_of_Contracts DOUBLE,
+            Market VARCHAR,
             Date DATE
         )
     """)

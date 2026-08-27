@@ -65,7 +65,8 @@ class ProcessPrices:
         ).dropna(subset=["Quantity"])
 
     def _aggregate_transactions(self) -> pd.DataFrame:
-        return self.df_transactions.groupby(["Asset", "Date"]).agg({
+        central = self.df_transactions[self.df_transactions["Market"] == "Central"]
+        return central.groupby(["Asset", "Date"]).agg({
             "Quantity": "sum",
             "Quantity_MAD": "sum",
             "Number_of_Contracts": "sum",
