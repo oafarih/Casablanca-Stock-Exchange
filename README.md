@@ -1,6 +1,6 @@
 # Casablanca Stock Exchange — data toolkit
 
-Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's media site, structured DuckDB extracts, and optional daily OHLCV history via TradingView.
+Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's media site, structured DuckDB extracts, optional daily OHLCV history via TradingView, and scraped boursenews.ma articles.
 
 ---
 
@@ -11,6 +11,7 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 | **Download PDFs** | Fetches official French daily bulletins (`BCFR_YYYYMMDD`) from [Casablanca Bourse media](https://media.casablanca-bourse.com/), uploaded straight to object storage. |
 | **Extract tables** | Parses those PDFs with `pdfplumber` and loads structured rows into a DuckDB warehouse (prices, transactions, index closes). |
 | **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by an `info.csv` manifest, into two more DuckDB warehouses (stocks, indices). |
+| **News scraping** | Scrapes boursenews.ma market articles and stores them, deduplicated by URL, in a DuckDB warehouse. |
 
 The codebase encodes the exchange's naming conventions (listed companies, MASI family indices, sectors, segments) in `src/constants.py` so parsers can validate and align rows with official terminology.
 
@@ -24,6 +25,7 @@ The `data/` directory is **gitignored**; create it locally. Typical layout after
 data/
 ├── raw/
 │   ├── daily/     # *_daily_report.pdf — legacy local copies; scraper no longer writes here
+│   ├── news/      # boursenews.json — legacy local copy; scrape_news.py no longer writes here
 │   └── ohlcv/
 │       ├── info.csv   # columns: Exchange, Symbol, Type (stocks|indices), Asset, Sector, Sector_Abbreviation
 │       ├── stocks/    # legacy per-symbol CSVs; scrape_tv.py no longer reads/writes here
@@ -37,7 +39,8 @@ input data:
 
 - `data/warehouse/` — local DuckDB files, one per named warehouse, each synced to a bucket at
   the start/end of the script that owns it: `daily_bulletins.duckdb` ↔ `cse-extracted`,
-  `tv_ohlcv.duckdb` ↔ `cse-ready`. See `src/storage/warehouse.py`.
+  `tv_ohlcv.duckdb` ↔ `cse-ready`, `boursenews.duckdb` ↔ `cse-scraped` (under `news/`). See
+  `src/storage/warehouse.py`.
 - `data/database/` — the buckets container's own on-disk data (see "Storage backend" below).
 
 Paths are defined in `src/constants.py`: `ROOT_PATH` is the repo root; everything else
@@ -81,7 +84,7 @@ This starts two containers:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw daily bulletin PDFs, under `daily_bulletins/`. Immutable source of truth. |
+| `cse-scraped` | Raw daily bulletin PDFs under `daily_bulletins/` (immutable source of truth), and `news/boursenews.duckdb` — scraped boursenews.ma articles. |
 | `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated tables extracted from the daily PDFs. |
 | `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it. |
 
@@ -115,7 +118,7 @@ to back up (`rsync`, Time Machine, etc.) independently of Docker.
 python -m src.storage.migrate_raw
 ```
 
-`main()` runs three things:
+`main()` has each migration commented out — uncomment the one(s) you need:
 
 1. `migrate_daily()` — uploads `data/raw/daily/YYYY-MM-DD_daily_report.pdf` →
    `cse-scraped/daily_bulletins/YYYY-MM-DD_daily_report.pdf`, skipping anything already
@@ -136,6 +139,14 @@ python -m src.storage.migrate_raw
    pulls/pushes that exact same file, so it appends new trading days onto this migrated
    history instead of starting fresh. Safe to re-run: if a table already has rows (locally or
    in the bucket copy), that type is skipped rather than duplicating data.
+4. `migrate_financials()` — uploads `data/raw/financials/*.json` →
+   `cse-scraped/tv_financials/`, skipping anything already uploaded.
+5. `migrate_news()` — **run this once, before ever running `scrape_news.py`.** Loads
+   `data/raw/news/boursenews.json` into a `boursenews.duckdb` warehouse (table `articles`,
+   deduplicated by URL) and uploads it to `cse-scraped/news/boursenews.duckdb`. `scrape_news.py`
+   pulls/pushes that exact same file, so it appends newly scraped articles onto this migrated
+   history instead of starting fresh. Safe to re-run: rows already present (by URL) aren't
+   duplicated.
 
 ### Notes
 
@@ -225,6 +236,30 @@ If `cse-ready/info.csv` doesn't exist yet, this fails fast with a clear error po
 `python -m src.storage.migrate_raw` — run that first (see above). And since this reads the
 bucket copy, editing your local `info.csv` has no effect on the next `scrape_tv.py` run until
 you run `migrate_raw` again to push the edit up.
+
+### 4. News scraping (`src/scrape/scrape_news.py`)
+
+> **Run `python -m src.storage.migrate_raw` first** if you have a legacy `data/raw/news/boursenews.json`
+> — its `migrate_news()` step seeds `boursenews.duckdb` with that history so this script builds
+> on it instead of starting from scratch. See "Migrating existing local files into the buckets"
+> above.
+
+```bash
+python -m src.scrape.scrape_news
+```
+
+Scrapes boursenews.ma's "marchés" article listing pages. Each run:
+
+1. Downloads `cse-scraped/news/boursenews.duckdb` to `data/warehouse/boursenews.duckdb` if no
+   local copy exists yet.
+2. Reads every URL already in the warehouse's `articles` table.
+3. Walks listing pages (bounded by `START_PAGE`/`END_PAGE`/`MAX_NEW_ARTICLES` at the bottom of
+   the script, or all pages if `SCRAPE_ALL` is set), collecting article URLs not already stored.
+4. Fetches the full text for each new URL and inserts one row per article into `articles`
+   (`url` is the primary key — a URL that somehow fetches twice in the same run is deduplicated
+   with `ON CONFLICT ... DO NOTHING`). A failed fetch is still inserted, with `error` set and
+   the article-body fields left `NULL`, so it doesn't silently disappear.
+5. Uploads `boursenews.duckdb` back to `cse-scraped/news/`.
 
 ---
 

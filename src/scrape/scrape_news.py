@@ -1,12 +1,57 @@
-import json
 import re
 import time
-from pathlib import Path
 
+import duckdb
+import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
-from src.constants import ROOT_PATH, HEADERS_BOURSE_NEWS
+from src.constants import HEADERS_BOURSE_NEWS, BUCKET_SCRAPED
+from src.storage.client import get_client
+from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
+
+NEWS_WAREHOUSE_NAME = "boursenews"
+NEWS_KEY = "news/boursenews.duckdb"
+ARTICLE_COLUMNS = [
+    "url", "category", "title", "date", "lead", "body", "image_url", "tags",
+    "title_listing", "date_listing", "author_listing", "excerpt_listing", "error",
+]
+
+def ensure_articles_table(con) -> None:
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS articles (
+            url VARCHAR PRIMARY KEY,
+            category VARCHAR,
+            title VARCHAR,
+            date VARCHAR,
+            lead VARCHAR,
+            body VARCHAR,
+            image_url VARCHAR,
+            tags VARCHAR[],
+            title_listing VARCHAR,
+            date_listing VARCHAR,
+            author_listing VARCHAR,
+            excerpt_listing VARCHAR,
+            error VARCHAR
+        )
+    """)
+
+def existing_urls(con) -> set[str]:
+    rows = con.execute("SELECT url FROM articles").fetchall()
+    return {normalize_url(r[0]) for r in rows}
+
+def normalize_article_record(article: dict) -> dict:
+    return {col: article.get(col) for col in ARTICLE_COLUMNS}
+
+def insert_articles(con, articles: list[dict]) -> int:
+    if not articles:
+        return 0
+    rows = [normalize_article_record(a) for a in articles]
+    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)
+    before = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+    con.execute("INSERT INTO articles SELECT * FROM df ON CONFLICT (url) DO NOTHING")
+    after = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+    return after - before
 
 def normalize_url(url: str) -> str:
     if not url:
@@ -15,18 +60,6 @@ def normalize_url(url: str) -> str:
     while u.endswith("/"):
         u = u[:-1]
     return u
-
-def existing_urls_from_articles(articles: list[dict]) -> set[str]:
-    return {normalize_url(a["url"]) for a in articles if a.get("url")}
-
-def load_articles_json(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return []
-    return data if isinstance(data, list) else []
 
 def get_total_pages(session: requests.Session) -> int:
     r = session.get(
@@ -245,18 +278,8 @@ def scrape_full_for_listings(
 
     return results
 
-def save_json(items: list[dict], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
-
-def merge_saved_with_new(existing: list[dict], fetched: list[dict]) -> list[dict]:
-    """Put newly fetched articles first; drop duplicates from existing by URL."""
-    new_urls = {normalize_url(a["url"]) for a in fetched if a.get("url")}
-    rest = [a for a in existing if normalize_url(a.get("url", "")) not in new_urls]
-    return fetched + rest
-
 def run(
-        output: Path,
+        client,
         *,
         scrape_all_pages: bool,
         max_new_articles: int | None,
@@ -265,13 +288,13 @@ def run(
         listing_delay: float,
         article_delay: float,
     ) -> None:
-    if output.suffix.lower() != ".json":
-        raise ValueError(f"output must be a .json path, got: {output}")
-    existing = load_articles_json(output)
-    have = existing_urls_from_articles(existing)
+    pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
+    con = duckdb.connect(str(WAREHOUSE_PATH / f"{NEWS_WAREHOUSE_NAME}.duckdb"))
+    ensure_articles_table(con)
+
+    have = existing_urls(con)
     session = requests.Session()
 
-    print(f"Output: {output}")
     print(f"Already stored (by URL): {len(have)}")
 
     last_page = end_page
@@ -294,17 +317,18 @@ def run(
 
     if not listings:
         print("No new articles to fetch (all URLs on listing run were already saved).")
+        con.close()
         return
 
     print(f"\nFetching full text for {len(listings)} new article(s) …\n")
     fetched = scrape_full_for_listings(session, listings, delay=article_delay)
-    merged = merge_saved_with_new(existing, fetched)
-    save_json(merged, output)
+    inserted = insert_articles(con, fetched)
+    con.close()
 
-    print(f"\nSaved {len(merged)} total ({len(fetched)} new this run) -> {output}")
+    push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
+    print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{NEWS_KEY}")
 
 if __name__ == "__main__":
-    OUTPUT = ROOT_PATH / "data" / "raw" / "news" / "boursenews.json"
     SCRAPE_ALL = False
     MAX_NEW_ARTICLES = 100
     START_PAGE = 1
@@ -313,7 +337,7 @@ if __name__ == "__main__":
     ARTICLE_DELAY = 1.0
 
     run(
-        output=OUTPUT,
+        client=get_client(),
         scrape_all_pages=SCRAPE_ALL,
         max_new_articles=None if SCRAPE_ALL else MAX_NEW_ARTICLES,
         start_page=START_PAGE,

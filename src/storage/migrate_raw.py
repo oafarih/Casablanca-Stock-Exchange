@@ -1,9 +1,11 @@
+import json
 import re
 
 import duckdb
 import pandas as pd
 
 from src.constants import ROOT_PATH, BUCKET_SCRAPED, BUCKET_READY
+from src.scrape.scrape_news import NEWS_WAREHOUSE_NAME, NEWS_KEY, ensure_articles_table, insert_articles
 from src.storage.client import get_client, object_exists
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
 
@@ -66,6 +68,28 @@ def migrate_financials(client) -> tuple[int, int]:
 
     print(f"Financials: {uploaded} uploaded, {skipped} already present")
     return uploaded, skipped
+
+def migrate_news(client) -> None:
+    json_path = ROOT_PATH / "data" / "raw" / "news" / "boursenews.json"
+    if not json_path.exists():
+        print(f"boursenews.json not found at {json_path}, skipping.")
+        return
+
+    articles = json.loads(json_path.read_text(encoding="utf-8"))
+    if not isinstance(articles, list):
+        print(f"{json_path} does not contain a JSON list, skipping.")
+        return
+    print(f"News: found {len(articles)} article(s) in {json_path}")
+
+    pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
+    con = duckdb.connect(str(WAREHOUSE_PATH / f"{NEWS_WAREHOUSE_NAME}.duckdb"))
+    ensure_articles_table(con)
+
+    inserted = insert_articles(con, articles)
+    con.close()
+
+    print(f"News: inserted {inserted} new row(s), {len(articles) - inserted} already present")
+    push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
 
 def _ensure_ohlcv_table(con, table: str) -> None:
     con.execute(f"""
@@ -154,6 +178,7 @@ def main():
     #migrate_info_csv(client)
     #migrate_ohlcv(client)
     #migrate_financials(client)
+    #migrate_news(client)
 
 
 if __name__ == "__main__":
