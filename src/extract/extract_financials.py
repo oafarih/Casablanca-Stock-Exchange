@@ -3,7 +3,7 @@ import json
 import duckdb
 import pandas as pd
 
-from src.constants import BUCKET_SCRAPED
+from src.constants import BUCKET_SCRAPED, BUCKET_EXTRACTED
 from src.storage.client import get_client
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
 
@@ -102,7 +102,7 @@ def extract_financials(con, client, symbol: str) -> bool:
 
 def main() -> None:
     client = get_client()
-    pull_warehouse(client, WAREHOUSE_NAME)
+    pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
     con = duckdb.connect(str(WAREHOUSE_PATH / f"{WAREHOUSE_NAME}.duckdb"))
     ensure_tables(con)
@@ -125,7 +125,7 @@ def main() -> None:
     con.close()
 
     if extracted:
-        push_warehouse(client, WAREHOUSE_NAME)
+        push_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
     else:
         print("Nothing new — warehouse file not re-uploaded.")
 

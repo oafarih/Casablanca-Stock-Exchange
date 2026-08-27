@@ -6,7 +6,7 @@ import pandas as pd
 import numpy as np
 import pdfplumber
 
-from src.constants import ROOT_PATH, BUCKET_SCRAPED, NAME_CHANGE, ISIN_CHANGE, ASSETS, INDEXES, SECTORS, TABLE_TITLES_DAILY
+from src.constants import ROOT_PATH, BUCKET_SCRAPED, BUCKET_EXTRACTED, NAME_CHANGE, ISIN_CHANGE, ASSETS, INDEXES, SECTORS, TABLE_TITLES_DAILY
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
 
@@ -470,7 +470,7 @@ def main() -> None:
     db_name = "daily_bulletins"
 
     client = get_client()
-    pull_warehouse(client, db_name)
+    pull_warehouse(client, db_name, BUCKET_EXTRACTED)
 
     con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{db_name}.duckdb"))
     ensure_tables(con)
@@ -491,7 +491,7 @@ def main() -> None:
     con.close()
 
     if ingested:
-        push_warehouse(client, db_name)
+        push_warehouse(client, db_name, BUCKET_EXTRACTED)
     else:
         print("Nothing new — warehouse file not re-uploaded.")
 

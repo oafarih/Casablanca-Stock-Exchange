@@ -4,7 +4,7 @@ import duckdb
 import pandas as pd
 from botocore.exceptions import ClientError
 
-from src.constants import BUCKET_READY
+from src.constants import BUCKET_EXTRACTED, BUCKET_READY
 from src.storage.client import get_client
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse
 
@@ -22,7 +22,7 @@ class ProcessPrices:
         self.df_info = self._load_info_csv(client)
 
         db_name = "daily_bulletins"
-        pull_warehouse(client, db_name)
+        pull_warehouse(client, db_name, BUCKET_EXTRACTED)
         con = duckdb.connect(str(WAREHOUSE_PATH / f"{db_name}.duckdb"), read_only=True)
         try:
             self.df_prices = self.get_tables(con, "asset_ohlc")

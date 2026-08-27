@@ -1,7 +1,7 @@
 import duckdb
 import pandas as pd
 
-from src.constants import SYMBOLS_INDUSTRY, INCOME_STATEMENT_COLUMNS, BALANCE_SHEET_COLUMNS, CASH_FLOW_COLUMNS
+from src.constants import BUCKET_EXTRACTED, SYMBOLS_INDUSTRY, INCOME_STATEMENT_COLUMNS, BALANCE_SHEET_COLUMNS, CASH_FLOW_COLUMNS
 from src.storage.client import get_client
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse
 
@@ -10,7 +10,7 @@ class ProcessFinancials:
     def __init__(self) -> None:
         WAREHOUSE_NAME = "tv_financials"
         client = get_client()
-        pull_warehouse(client, WAREHOUSE_NAME)
+        pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
         con = duckdb.connect(str(WAREHOUSE_PATH / f"{WAREHOUSE_NAME}.duckdb"), read_only=True)
         try:
             self.dividends = self.get_dividends(con)

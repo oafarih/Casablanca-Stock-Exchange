@@ -9,7 +9,7 @@ from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
 from src.constants import BUCKET_READY, BUCKET_SCRAPED, WEBSOCKET_INTERCEPT
-from src.storage.client import get_client, object_exists
+from src.storage.client import get_client
 
 def get_symbols(client) -> list[str]:
     info_bytes = client.get_object(Bucket=BUCKET_READY, Key="info.csv")["Body"].read()
