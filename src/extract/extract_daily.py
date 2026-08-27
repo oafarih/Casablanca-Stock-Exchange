@@ -6,7 +6,7 @@ import pandas as pd
 import numpy as np
 import pdfplumber
 
-from src.constants import ROOT_PATH, BUCKET_SCRAPED, NAME_CHANGE, ISIN_CHANGE, ASSETS, INDEXES, SECTORS_ABBREVIATION, TABLE_TITLES_DAILY
+from src.constants import ROOT_PATH, BUCKET_SCRAPED, NAME_CHANGE, ISIN_CHANGE, ASSETS, INDEXES, SECTORS, TABLE_TITLES_DAILY
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
 
@@ -190,7 +190,7 @@ def clean_numeric_series(
 def extract_capital_sector_par(line: str, date: pd.DatetimeIndex) -> tuple[str | None, str | None, str | None]:
     tokens = line.split()
     for i, tok in enumerate(tokens):
-        if tok in SECTORS_ABBREVIATION and i > 0:
+        if tok in SECTORS.keys() and i > 0:
             sector = tok
             par_value = tokens[i - 1] if date > pd.to_datetime("2019-12-06") else tokens[i - 2]
             capital = "".join(tokens[: i - 1] if date > pd.to_datetime("2019-12-06") else tokens[: i - 2])

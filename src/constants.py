@@ -124,13 +124,13 @@ REMOVED_ASSETS = {
     "MA0000010639": "DIAC SALAF",              # suspended in 2013-03-15 / Judicial liquidation order
     "MA0000010803": "SAMIR",                   # suspended in 2015-08-06 / Judicial liquidation order
     "MA0000011777": "DELATTRE LEVIVIER MAROC", # suspended in 2023-01-10 / Judicial liquidation order
-    "MA0000012049": "CENTRALE DANONE",         # delisted in 2022-06-27 / Public buyout by Compagnie Gervais Danone
     "MA0000010332": "HOLCIM ( Maroc )",        # delisted in 2016-08-11 / Merger with Lafarge Ciments
-    "MA0000011439": "LYDEC",                   # delisted in 2022-12-30 / Acquisition by Veolia
-    "MA0000011140": "NEXANS MAROC",            # delisted in 2021-12-13 / Public buyout by NEXANS Participations
     "MA0000010464": "AXA CREDIT",              # delisted in 2017-10-13 / Public buyout by AXA Assurance
-    "MA0000011686": "TIMAR",                   # delisted in 2024-06-10 / Acquisition by Financière Clasquin Euromed
-    "MA0000012064": "TASLIF"                   # delisted in 2019-02-06 / Merger with SALAFIN
+    "MA0000012064": "TASLIF",                  # delisted in 2019-02-06 / Merger with SALAFIN
+    "MA0000011140": "NEXANS MAROC",            # delisted in 2021-12-13 / Public buyout by NEXANS Participations
+    "MA0000012049": "CENTRALE DANONE",         # delisted in 2022-06-27 / Public buyout by Compagnie Gervais Danone
+    "MA0000011439": "LYDEC",                   # delisted in 2022-12-30 / Acquisition by Veolia
+    "MA0000011686": "TIMAR"                    # delisted in 2024-06-10 / Acquisition by Financière Clasquin Euromed
 }
 INDEXES = [
     'MASI', 'MASI RENTABILITE BRUT', 'MASI RENTABILITE NET', 'MASI (USD)', 'MASI (EUR)',
@@ -143,23 +143,32 @@ INDEXES = [
     'MASI SOCIETE DE FINANCEMENT ET AUTRES ACTIVITES FINA', 'MASI SOCIETES DE PORTEFEUILLES - HOLDINGS',
     'MASI SOCIETES DE PLACEMENT IMMOBILIER', 'MASI TELECOMMUNICATIONS', 'MASI TRANSPORT'
 ]
-SECTORS = [
-    "Agroalimentaire et Production", "Assurances", "Banques", "Bâtiment et Matériaux de Construction",
-    "Boissons", "Chimie", "Distributeurs", "Electricité", "Industrie Agricole", "Industrie Pharmaceutique",
-    "Ingénieries et Biens d'Equipement Industriels", "Loisirs et Hôtels", "Matériels, Logiciels et Services Informatiques",
-    "Mines", "Participation et promotion immobilières", "Pétrole et Gaz", "Santé", "Services de transport",
-    "Sociétés de financement et Autres Activités Financières", "Sociétés de placement immobilier",
-    "Sociétés de Portefeuilles / Holdings", "Sylviculture et Papier", "Télécommunications", "Transport"
-]
-SECTORS_ABBREVIATION = [
-    'AGR', 'ASS', 'BAN', 'BMC', 'BOI', 'CHI',
-    'DIS', 'ELC', 'IAG', 'IBE', 'IMM', 'LH',
-    'LSI', 'MIN', 'PEG', 'PHA', 'SAN', 'SDT',
-    'SFA', 'SP', 'SPH', 'SPI', 'TCO', 'TRP'
-]
-SEGMENTS = [
-    "Principal A", "Principal B", "Principal F", "Alternatif A"
-]
+SECTORS = {
+    'AGR': "Agroalimentaire et Production",
+    'ASS': "Assurances",
+    'BAN': "Banques",
+    'BMC': "Bâtiment et Matériaux de Construction",
+    'BOI': "Boissons",
+    'CHI': "Chimie",
+    'DIS': "Distributeurs",
+    'ELC': "Electricité",
+    'IAG': "Industrie Agricole",
+    'IBE': "Ingénieries et Biens d'Equipement Industriels",
+    'IMM': "Participation et promotion immobilières",
+    'LH' : "Loisirs et Hôtels",
+    'LSI': "Matériels, Logiciels et Services Informatiques",
+    'MIN': "Mines",
+    'PEG': "Pétrole et Gaz",
+    'PHA': "Industrie Pharmaceutique",
+    'SAN': "Santé",
+    'SDT': "Services de transport",
+    'SFA': "Sociétés de financement et Autres Activités Financières",
+    'SP' : "Sylviculture et Papier",
+    'SPH': "Sociétés de Portefeuilles / Holdings",
+    'SPI': "Sociétés de placement immobilier",
+    'TCO': "Télécommunications",
+    'TRP': "Transport"
+}
 TABLE_TITLES_DAILY = {
     "ASSET_OHLC": [
         "actions\n",
@@ -174,36 +183,6 @@ TABLE_TITLES_DAILY = {
     "INDEX_PRICE": [
         "indices",
         "iinnddiicceess"
-    ]
-}
-TABLE_TITLES_MONTHLY = {
-    "MASI_PRICE": [
-        "evolution journaliere des indices masi et masi 20\n",
-        "eevvoolluuttiioonn jjoouurrnnaalliieerree ddeess iinnddiicceess mmaassii eett mmaassii 2200\n"
-    ],
-    "INDEX_OHLC": [
-        "evolution mensuelle des indices\n",
-        "eevvoolluuttiioonn mmeennssuueellllee ddeess iinnddiicceess\n"
-    ],
-    "SECTOR_VOLUME": [
-        "statistiques parsecteur\n",
-        "ssttaattiissttiiqquueess ppaarr sseecctteeuurr\n"
-    ],
-    "SEGMENT_VOLUME": [
-        "statistiques par compartiment\n",
-        "ssttaattiissttiiqquueess ppaarr ccoommppaarrttiimmeenntt\n"
-    ],
-    "ASSET_CAPITALIZATION": [
-        "capitalisation boursiere\n",
-        "ccaappiittaalliissaattiioonn bboouurrssiieerree\n"
-    ],
-    "ASSET_CENTRAL_MKT_VOLUME": [
-        "statistiques par instrument\ncumul mois - marche central\n",
-        "ssttaattiissttiiqquueess ppaarr iinnssttrruummeenntt\nccuummuull mmooiiss -- mmaarrcchhee cceennttrraall\n"
-    ],
-    "ASSET_BLOCK_MKT_VOLUME": [
-        "statistiques par instrument -marche de blocs-mensuel\n",
-        "ssttaattiissttiiqquueess ppaarr iinnssttrruummeenntt --mmaarrcchhee ddee bbllooccss--mmeennssuueell\n"
     ]
 }
 # Financials

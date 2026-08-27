@@ -8,7 +8,6 @@ from src.storage.client import get_client, object_exists
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
 
 DAILY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_daily_report\.pdf$")
-MONTHLY_RE = re.compile(r"^\d{4}-\d{2}_monthly_report\.pdf$")
 
 OHLCV_WAREHOUSE_NAME = "tv_ohlcv"
 OHLCV_TYPE_INFO = {
@@ -38,30 +37,6 @@ def migrate_daily(client) -> tuple[int, int, int]:
         uploaded += 1
 
     print(f"Daily: {uploaded} uploaded, {skipped} already present, {unrecognized} skipped (unrecognized name)")
-    return uploaded, skipped, unrecognized
-
-def migrate_monthly(client) -> tuple[int, int, int]:
-    src_dir = ROOT_PATH / "data" / "raw" / "monthly"
-    files = sorted(src_dir.glob("*.pdf")) if src_dir.exists() else []
-    print(f"Monthly: found {len(files)} PDF(s) in {src_dir}")
-
-    uploaded = skipped = unrecognized = 0
-    for f in files:
-        if not MONTHLY_RE.match(f.name):
-            print(f"  Skipping unrecognized filename: {f.name}")
-            unrecognized += 1
-            continue
-
-        key = f"monthly/{f.name}"
-        if object_exists(client, BUCKET_SCRAPED, key):
-            skipped += 1
-            continue
-
-        client.upload_file(str(f), BUCKET_SCRAPED, key, ExtraArgs={"ContentType": "application/pdf"})
-        print(f"  Uploaded {f.name} -> {BUCKET_SCRAPED}/{key}")
-        uploaded += 1
-
-    print(f"Monthly: {uploaded} uploaded, {skipped} already present, {unrecognized} skipped (unrecognized name)")
     return uploaded, skipped, unrecognized
 
 def migrate_info_csv(client) -> None:
@@ -176,7 +151,6 @@ def migrate_ohlcv(client) -> None:
 def main():
     client = get_client()
     #migrate_daily(client)
-    #migrate_monthly(client)
     #migrate_info_csv(client)
     #migrate_ohlcv(client)
     #migrate_financials(client)

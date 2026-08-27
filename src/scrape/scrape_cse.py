@@ -63,55 +63,17 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
 
         current += timedelta(days=1)
 
-def scrape_monthly(start_date: date, client, session: requests.Session):
-    today = date.today()
-    latest_report_month = (today.replace(day=1) - relativedelta(months=1))
-    current = start_date.replace(day=1)
-
-    print(f"Scraping monthly reports from {start_date.strftime('%Y-%m')} to {latest_report_month.strftime('%Y-%m')}...")
-
-    while current <= latest_report_month:
-        month_str = current.strftime('%Y-%m')
-        key = f"monthly/{month_str}_monthly_report.pdf"
-
-        if object_exists(client, BUCKET_SCRAPED, key):
-            print(f"Already exists: {key}")
-            current += relativedelta(months=1)
-            continue
-        else:
-            m = current.month
-            y = current.year
-            pub = (current + relativedelta(months=1)).strftime('%Y-%m')
-            url = f"https://www.casablanca-bourse.com/sites/default/files/editionstatistique/{pub}/rapport-mensuel_{m}_{y}.pdf"
-            download_file(url, key, session, client)
-        
-        time.sleep(0.5)
-
-        current += relativedelta(months=1)
-
-def main(timeframe: str):
+def main():
     client = get_client()
     session = requests.Session()
 
-    if timeframe == "daily":
-        start_date = date.today().replace(day=20) - relativedelta(months=1) # date(2016, 8, 1)
+    start_date = date.today().replace(day=20) - relativedelta(months=1) # date(2016, 8, 1)
 
-        scrape_daily(
-            start_date=start_date,
-            client=client,
-            session=session
-        )
-    elif timeframe == "monthly":
-        start_date = date.today().replace(day=1) - relativedelta(months=1) # date(2020, 1, 1)
-
-        scrape_monthly(
-            start_date=start_date,
-            client=client,
-            session=session
-        )
-    else:
-        print("timeframe must be: 'daily' or 'monthly'")
+    scrape_daily(
+        start_date=start_date,
+        client=client,
+        session=session
+    )
 
 if __name__ == "__main__":
-    main(timeframe="daily")
-    #main(timeframe="monthly")
+    main()

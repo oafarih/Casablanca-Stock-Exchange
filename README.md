@@ -1,6 +1,6 @@
 # Casablanca Stock Exchange — data toolkit
 
-Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily and monthly PDF bulletins from the exchange's media site, structured DuckDB extracts, and optional daily OHLCV history via TradingView.
+Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's media site, structured DuckDB extracts, and optional daily OHLCV history via TradingView.
 
 ---
 
@@ -8,7 +8,7 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 
 | Stage | Role |
 |--------|------|
-| **Download PDFs** | Fetches official French daily bulletins (`BCFR_YYYYMMDD`) and monthly statistic reports from [Casablanca Bourse media](https://media.casablanca-bourse.com/), uploaded straight to object storage. |
+| **Download PDFs** | Fetches official French daily bulletins (`BCFR_YYYYMMDD`) from [Casablanca Bourse media](https://media.casablanca-bourse.com/), uploaded straight to object storage. |
 | **Extract tables** | Parses those PDFs with `pdfplumber` and loads structured rows into a DuckDB warehouse (prices, transactions, index closes). |
 | **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by an `info.csv` manifest, into two more DuckDB warehouses (stocks, indices). |
 
@@ -24,7 +24,6 @@ The `data/` directory is **gitignored**; create it locally. Typical layout after
 data/
 ├── raw/
 │   ├── daily/     # *_daily_report.pdf — legacy local copies; scraper no longer writes here
-│   ├── monthly/   # *_monthly_report.pdf — still the live path for extract_monthly.py
 │   └── ohlcv/
 │       ├── info.csv   # columns: Exchange, Symbol, Type (stocks|indices), Asset, Sector, Sector_Abbreviation
 │       ├── stocks/    # legacy per-symbol CSVs; scrape_tv.py no longer reads/writes here
@@ -82,7 +81,7 @@ This starts two containers:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw daily/monthly bulletin PDFs, under `daily_bulletins/` and `monthly/`. Immutable source of truth. |
+| `cse-scraped` | Raw daily bulletin PDFs, under `daily_bulletins/`. Immutable source of truth. |
 | `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated tables extracted from the daily PDFs. |
 | `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it. |
 
@@ -121,8 +120,7 @@ python -m src.storage.migrate_raw
 1. `migrate_daily()` — uploads `data/raw/daily/YYYY-MM-DD_daily_report.pdf` →
    `cse-scraped/daily_bulletins/YYYY-MM-DD_daily_report.pdf`, skipping anything already
    uploaded. It only copies — local files under `data/raw/` are left in place, so verify the
-   bucket looks right before deleting anything locally yourself. `migrate_monthly()` exists in
-   the same file but isn't currently called from `main()`.
+   bucket looks right before deleting anything locally yourself.
 2. `migrate_info_csv()` — uploads `data/raw/ohlcv/info.csv` → `cse-ready/info.csv`,
    **always overwriting** whatever's already there (unlike the PDF migrations, there's no
    skip-if-exists check, since `info.csv` is a hand-maintained manifest that changes over
@@ -159,18 +157,15 @@ python -m src.storage.migrate_raw
 
 ### 1. Download official PDFs (`src/scrape/scrape_cse.py`)
 
-- **Daily**: attempts weekdays from the **first day of the current month** through today (skips weekends).
-- **Monthly**: walks months up to the latest completed report month (only called if you
-  uncomment the `main(timeframe="monthly")` line — daily-only is the current default).
+Attempts weekdays from the **first day of the current month** through today (skips weekends).
 
 ```bash
 python -m src.scrape.scrape_cse
 ```
 
 Requires the buckets container running (`docker compose up -d`) and a valid `.env` — PDFs are
-uploaded straight to `cse-scraped/daily_bulletins/YYYY-MM-DD_daily_report.pdf` and
-`cse-scraped/monthly/YYYY-MM_monthly_report.pdf`. Dates/months already in the bucket are
-skipped.
+uploaded straight to `cse-scraped/daily_bulletins/YYYY-MM-DD_daily_report.pdf`. Dates already in
+the bucket are skipped.
 
 ### 2. Extract structured data from PDFs
 
@@ -193,13 +188,6 @@ What it does, in order:
    `fact_asset_ohlc`, `fact_asset_transactions`, `fact_index_close`.
 4. If anything new was ingested, uploads the updated `daily_bulletins.duckdb` back to
    `cse-extracted`. Bucket versioning keeps the previous copy recoverable.
-
-**Monthly reports** (`src/extract/extract_monthly.py`) — **not yet updated**, still reads
-from local `data/raw/monthly/` and writes CSVs to `data/extracted/monthly/`.
-
-```bash
-python -m src.extract.extract_monthly
-```
 
 > **Note:** there's no parallel/multiprocess mode for the daily extractor. DuckDB is a
 > single-writer embedded database — multiple processes can't safely insert into the same local
