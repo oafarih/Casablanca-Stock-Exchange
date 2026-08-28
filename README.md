@@ -21,6 +21,48 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 
 ## Project layout
 
+```
+.
+├── src/
+│   ├── constants.py            # domain data shared across every stage — see below
+│   ├── scrape/
+│   │   ├── scrape_cse.py          # downloads daily bulletin PDFs
+│   │   ├── scrape_financials.py   # Selenium/TradingView financials JSON
+│   │   ├── scrape_tv.py           # TradingView OHLCV history
+│   │   ├── scrape_boursenews.py   # boursenews.ma news articles
+│   │   └── scrape_leboursier.py   # medias24.com "Le Boursier" news articles
+│   ├── extract/
+│   │   ├── extract_daily.py       # parses bulletin PDFs into DuckDB fact tables
+│   │   └── extract_financials.py  # parses TradingView financials JSON into DuckDB
+│   ├── storage/
+│   │   ├── client.py              # boto3 S3 client from .env
+│   │   └── warehouse.py           # pull_warehouse()/push_warehouse() sync layer
+│   └── transform/
+│       ├── process_daily.py       # ProcessPrices — normalized OHLCV -> cse_prices.duckdb
+│       └── process_financials.py  # ProcessFinancials — fundamentals/KPIs -> fundamentals.duckdb
+├── tests/              # mirrors src/, mocked S3/HTTP — see CLAUDE.md's "Setup & commands"
+├── .github/workflows/  # CI: lint + tests on push/PR to main
+├── .env                # local secrets/config, gitignored — see .env.example
+├── .env.example        # template for .env, committed
+├── docker-compose.yml  # brings up the object storage backend, see "Storage backend" below
+├── pyproject.toml      # dependencies and project metadata, managed with uv
+├── requirements.txt    # plain pip-installable mirror of pyproject.toml's dependencies
+├── CLAUDE.md           # guidance for Claude Code sessions working in this repo
+└── README.md           # this file
+```
+
+- `src/constants.py` — bucket names, official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against, and the industry-keyed financial statement column mappings `ProcessFinancials` selects from.
+- `src/scrape/` — fetches raw source material and uploads it as-is to `cse-scraped`, except the two news scrapers, which parse listing/article pages inline and store the result directly as a DuckDB warehouse (no separate extract step for scraped HTML).
+- `src/extract/` — parses raw PDFs/JSON with `pdfplumber`/`pandas` into typed DuckDB fact tables, idempotently (tracks what it's already ingested).
+- `src/storage/` — the S3 client (`client.py`) and pull/push-warehouse sync layer (`warehouse.py`) every extract/scrape/transform script depends on.
+- `src/transform/` — `ProcessPrices`/`ProcessFinancials` read a warehouse read-only, produce cleaned/joined DataFrames, and write their own derived warehouses back to `cse-ready`.
+
+Full architecture notes (why each stage is shaped the way it is) live in `CLAUDE.md`.
+
+---
+
+## Local data directory
+
 The `data/` directory is **gitignored**; create it locally. Typical layout after running the tools:
 
 ```
@@ -62,7 +104,11 @@ fork of MinIO — since MinIO's own Community Edition was discontinued/archived 
 
 ### Bring it up
 
-Create `.env` in the repo root (gitignored) with:
+Copy `.env.example` to `.env` (gitignored) and fill in real values:
+
+```bash
+cp .env.example .env
+```
 
 ```bash
 BUCKETS_ROOT_USER=cse_admin
