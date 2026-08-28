@@ -6,7 +6,9 @@ from botocore.exceptions import ClientError
 
 from src.constants import BUCKET_EXTRACTED, BUCKET_READY
 from src.storage.client import get_client
-from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse
+from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
+
+PRICES_WAREHOUSE_NAME = "cse_prices"
 
 SPLIT_TOLERANCE = 0.10
 MATERIAL_SHARES_THRESHOLD = 0.15
@@ -344,3 +346,25 @@ class ProcessPrices:
         df = self._normalize_by_number_of_shares(df, bonus_events)
         df = self._compute_spread_metrics(df)
         return df.sort_values(["Date", "Asset"], ignore_index=True)
+
+    # ---------- persistence ----------
+
+    def save_ohlcv(self, df: pd.DataFrame) -> None:
+        client = get_client()
+        pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
+        con = duckdb.connect(str(WAREHOUSE_PATH / f"{PRICES_WAREHOUSE_NAME}.duckdb"))
+        try:
+            con.execute("CREATE OR REPLACE TABLE fact_ohlcv AS SELECT * FROM df")
+        finally:
+            con.close()
+        push_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
+
+
+def main() -> None:
+    processor = ProcessPrices()
+    df = processor.get_ohlcv()
+    processor.save_ohlcv(df)
+
+
+if __name__ == "__main__":
+    main()

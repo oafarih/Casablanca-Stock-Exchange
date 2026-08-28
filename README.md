@@ -12,6 +12,7 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 | **Extract tables** | Parses those PDFs with `pdfplumber` and loads structured rows into a DuckDB warehouse (prices, transactions, index closes). |
 | **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by an `info.csv` manifest, into two more DuckDB warehouses (stocks, indices). |
 | **News scraping** | Scrapes boursenews.ma and medias24.com "Le Boursier" market articles and stores them, deduplicated by URL, in a DuckDB warehouse per source. |
+| **Price normalization** | Rebuilds a clean, split/bonus-share-adjusted OHLCV table (with market-cap and dominance metrics) from the extracted daily bulletins into a `cse_prices.duckdb` warehouse. |
 
 The codebase encodes the exchange's naming conventions (listed companies, MASI family indices, sectors, segments) in `src/constants.py` so parsers can validate and align rows with official terminology.
 
@@ -39,8 +40,8 @@ input data:
 
 - `data/warehouse/` — local DuckDB files, one per named warehouse, each synced to a bucket at
   the start/end of the script that owns it: `daily_bulletins.duckdb` ↔ `cse-extracted`,
-  `tv_ohlcv.duckdb` ↔ `cse-ready`, `boursenews.duckdb` / `leboursier.duckdb` ↔ `cse-scraped`
-  (under `news/`). See `src/storage/warehouse.py`.
+  `tv_ohlcv.duckdb` / `cse_prices.duckdb` ↔ `cse-ready`, `boursenews.duckdb` / `leboursier.duckdb`
+  ↔ `cse-scraped` (under `news/`). See `src/storage/warehouse.py`.
 - `data/database/` — the buckets container's own on-disk data (see "Storage backend" below).
 
 Paths are defined in `src/constants.py`: `ROOT_PATH` is the repo root; everything else
@@ -86,7 +87,7 @@ This starts two containers:
 |---|---|
 | `cse-scraped` | Raw daily bulletin PDFs under `daily_bulletins/` (immutable source of truth), and `news/boursenews.duckdb` / `news/leboursier.duckdb` — scraped boursenews.ma / medias24.com articles. |
 | `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated tables extracted from the daily PDFs. |
-| `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it. |
+| `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `cse_prices.duckdb` (table `fact_ohlcv`) — normalized daily OHLCV/market-cap/dominance metrics from `process_daily.py`. |
 
 All are versioned for the same reason: an accidental overwrite or a bad pipeline run is
 recoverable, not destructive. To add or rename a bucket later, edit the `for b in ...` list in
@@ -289,6 +290,20 @@ articles/page, so roughly 6,000 articles) at the time this was written — set `
 at the bottom of the script for the first run to backfill all of them (expect it to take well
 over an hour, given a fresh browser per listing page), then switch it back to `False` for daily
 incremental runs, which only check the first few pages for anything new.
+
+### 6. Price normalization (`src/transform/process_daily.py`)
+
+```bash
+python -m src.transform.process_daily
+```
+
+`ProcessPrices.get_ohlcv()` pulls `cse-extracted/daily_bulletins.duckdb` read-only and joins
+prices with transactions, detects and backdates bonus-share events, normalizes prices for
+par-value splits and bonus shares, and computes market-cap/turnover/dominance/spread metrics.
+`save_ohlcv()` then writes the result as table `fact_ohlcv` in `cse-ready/cse_prices.duckdb` —
+overwriting it (`CREATE OR REPLACE TABLE`) rather than appending, since the full history is
+recomputed from `daily_bulletins.duckdb` on every run, not incrementally extended. Run this
+daily, after `extract_daily.py`, so `cse_prices.duckdb` reflects the latest bulletin.
 
 ---
 
