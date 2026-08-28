@@ -122,7 +122,16 @@ def _load_listing_html(page_num: int) -> str | None:
     on the challenge indefinitely (verified). So each page load gets its own short-lived driver.
     """
     url = LISTING_URL_TMPL.format(page=page_num)
-    driver = setup_driver()
+    driver = None
+    for attempt in range(3):
+        try:
+            driver = setup_driver()
+            break
+        except WebDriverException as exc:
+            print(f"ERROR launching Chrome for {url}, attempt {attempt + 1}/3: {exc}")
+            time.sleep(3)
+    if driver is None:
+        return None
     try:
         driver.get(url)
         time.sleep(PAGE_LOAD_WAIT)

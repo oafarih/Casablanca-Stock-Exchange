@@ -4,6 +4,7 @@ import time
 
 import pandas as pd
 from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
@@ -74,7 +75,18 @@ def get_financials(client, driver, symbol: str) -> list:
 def main():
     client = get_client()
     symbols = get_symbols(client)
-    driver = setup_driver()
+
+    driver = None
+    for attempt in range(3):
+        try:
+            driver = setup_driver()
+            break
+        except WebDriverException as exc:
+            print(f"ERROR launching Chrome, attempt {attempt + 1}/3: {exc}")
+            time.sleep(3)
+    if driver is None:
+        print("Could not launch Chrome after 3 attempts, giving up.")
+        return
 
     try:
         for symbol in symbols:
