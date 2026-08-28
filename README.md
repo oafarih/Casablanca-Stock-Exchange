@@ -13,6 +13,7 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 | **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by an `info.csv` manifest, into two more DuckDB warehouses (stocks, indices). |
 | **News scraping** | Scrapes boursenews.ma and medias24.com "Le Boursier" market articles and stores them, deduplicated by URL, in a DuckDB warehouse per source. |
 | **Price normalization** | Rebuilds a clean, split/bonus-share-adjusted OHLCV table (with market-cap and dominance metrics) from the extracted daily bulletins into a `cse_prices.duckdb` warehouse. |
+| **Fundamentals & KPIs** | Builds income statement/balance sheet/cash flow tables from TradingView financials, and derives fundamentals- and market-based KPIs (margins, returns, leverage, valuation multiples, dividend yield/payout) into a `fundamentals.duckdb` warehouse. |
 
 The codebase encodes the exchange's naming conventions (listed companies, MASI family indices, sectors, segments) in `src/constants.py` so parsers can validate and align rows with official terminology.
 
@@ -40,8 +41,9 @@ input data:
 
 - `data/warehouse/` — local DuckDB files, one per named warehouse, each synced to a bucket at
   the start/end of the script that owns it: `daily_bulletins.duckdb` ↔ `cse-extracted`,
-  `tv_ohlcv.duckdb` / `cse_prices.duckdb` ↔ `cse-ready`, `boursenews.duckdb` / `leboursier.duckdb`
-  ↔ `cse-scraped` (under `news/`). See `src/storage/warehouse.py`.
+  `tv_ohlcv.duckdb` / `cse_prices.duckdb` / `fundamentals.duckdb` ↔ `cse-ready`,
+  `boursenews.duckdb` / `leboursier.duckdb` ↔ `cse-scraped` (under `news/`). See
+  `src/storage/warehouse.py`.
 - `data/database/` — the buckets container's own on-disk data (see "Storage backend" below).
 
 Paths are defined in `src/constants.py`: `ROOT_PATH` is the repo root; everything else
@@ -87,7 +89,7 @@ This starts two containers:
 |---|---|
 | `cse-scraped` | Raw daily bulletin PDFs under `daily_bulletins/` (immutable source of truth), and `news/boursenews.duckdb` / `news/leboursier.duckdb` — scraped boursenews.ma / medias24.com articles. |
 | `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated tables extracted from the daily PDFs. |
-| `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `cse_prices.duckdb` (table `fact_ohlcv`) — normalized daily OHLCV/market-cap/dominance metrics from `process_daily.py`. |
+| `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `cse_prices.duckdb` (table `fact_ohlcv`) — normalized daily OHLCV/market-cap/dominance metrics from `process_daily.py`; `fundamentals.duckdb` — income statement/balance sheet/cash flow tables and KPI ratios from `process_financials.py`. |
 
 All are versioned for the same reason: an accidental overwrite or a bad pipeline run is
 recoverable, not destructive. To add or rename a bucket later, edit the `for b in ...` list in
@@ -304,6 +306,38 @@ par-value splits and bonus shares, and computes market-cap/turnover/dominance/sp
 overwriting it (`CREATE OR REPLACE TABLE`) rather than appending, since the full history is
 recomputed from `daily_bulletins.duckdb` on every run, not incrementally extended. Run this
 daily, after `extract_daily.py`, so `cse_prices.duckdb` reflects the latest bulletin.
+
+### 7. Fundamentals & KPIs (`src/transform/process_financials.py`)
+
+> Requires `cse-ready/cse_prices.duckdb` to already exist — run `process_daily.py` first.
+
+```bash
+python -m src.transform.process_financials
+```
+
+`ProcessFinancials` pulls `cse-extracted/tv_financials.duckdb` read-only and builds income
+statement, balance sheet, and cash flow statement tables, picking columns per symbol's industry
+template (`INCOME_STATEMENT_COLUMNS`/`BALANCE_SHEET_COLUMNS`/`CASH_FLOW_COLUMNS` in
+`constants.py`, keyed by `SYMBOLS_INDUSTRY`). From those it computes:
+
+- **Fundamentals-based KPIs** (one row per `Symbol`/`fiscal_period`): operating/net margin, ROE,
+  ROA, ROIC, debt-to-equity, current/quick ratio, asset/receivables turnover, revenue/equity
+  CAGR and growth.
+- **Market-based KPIs**: `process_market_data()` reads the latest date's rows from
+  `cse-ready/cse_prices.duckdb`, derives `Number_of_Shares` as
+  `round(Market_Capitalization / Close)` (that column is dropped from `cse_prices.duckdb` itself,
+  so it's recomputed here), joins the latest fiscal period of each statement plus the current
+  year's dividends, and computes P/E, P/S, P/B, P/FCF, P/CF, EV/S, EPS, dividend yield, and
+  dividend payout.
+
+`process_kpis()` outer-joins every one of the above KPI frames on `Symbol`/`fiscal_period`,
+keeps only each symbol's latest `fiscal_period` row, and drops that column — one row per
+`Symbol`, one column per KPI. `save_fundamentals()` then overwrites `cse-ready/fundamentals.duckdb`
+with 13 tables: `fact_income_statement` (+ its `_total_revenue`/`_oper_income`/`_net_income`
+component breakdowns), `fact_balance_sheet` (+ `_total_assets`/`_total_liabilities`/
+`_total_equity`), `fact_cash_flow_statement` (+ `_cash_operating`/`_cash_investing`/
+`_cash_financing`), and `fact_kpis`. Like `cse_prices.duckdb`, this is a full overwrite each run,
+not an append.
 
 ---
 
