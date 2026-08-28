@@ -89,18 +89,11 @@ This starts two containers:
 |---|---|
 | `cse-scraped` | Raw daily bulletin PDFs under `daily_bulletins/` (immutable source of truth), and `news/boursenews.duckdb` / `news/leboursier.duckdb` — scraped boursenews.ma / medias24.com articles. |
 | `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated tables extracted from the daily PDFs. |
-| `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `cse_prices.duckdb` (table `fact_ohlcv`) — normalized daily OHLCV/market-cap/dominance metrics from `process_daily.py`; `fundamentals.duckdb` — income statement/balance sheet/cash flow tables and KPI ratios from `process_financials.py`. |
+| `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `cse_prices.duckdb` (table `fact_ohlcv`) — normalized daily OHLCV/market-cap/dominance metrics from `process_daily.py`. |
 
 All are versioned for the same reason: an accidental overwrite or a bad pipeline run is
 recoverable, not destructive. To add or rename a bucket later, edit the `for b in ...` list in
 the `buckets-init` service's `entrypoint` in `docker-compose.yml`.
-
-> If you're coming from an earlier version of this setup: the compose services were renamed
-> from `silo`/`silo-init` to `buckets`/`buckets-init`, credentials from `SILO_ROOT_USER` /
-> `SILO_ROOT_PASSWORD` to `BUCKETS_ROOT_USER` / `BUCKETS_ROOT_PASSWORD`, and the `cse-constants`
-> bucket was dropped. If you had data under the old `cse-scraped/daily/...` key prefix (before
-> it became `daily_bulletins/`) or in `cse-constants`, that's now orphaned — worth a manual
-> cleanup via the console at `:9001`.
 
 ### Persistence
 
@@ -114,42 +107,6 @@ Data is bind-mounted to `./data/database` on disk (not an anonymous Docker volum
 
 Because it's a real folder on disk rather than a Docker-managed volume, it's straightforward
 to back up (`rsync`, Time Machine, etc.) independently of Docker.
-
-### Migrating existing local files into the buckets
-
-```bash
-python -m src.storage.migrate_raw
-```
-
-`main()` has each migration commented out — uncomment the one(s) you need:
-
-1. `migrate_daily()` — uploads `data/raw/daily/YYYY-MM-DD_daily_report.pdf` →
-   `cse-scraped/daily_bulletins/YYYY-MM-DD_daily_report.pdf`, skipping anything already
-   uploaded. It only copies — local files under `data/raw/` are left in place, so verify the
-   bucket looks right before deleting anything locally yourself.
-2. `migrate_info_csv()` — uploads `data/raw/ohlcv/info.csv` → `cse-ready/info.csv`,
-   **always overwriting** whatever's already there (unlike the PDF migrations, there's no
-   skip-if-exists check, since `info.csv` is a hand-maintained manifest that changes over
-   time, not immutable historical data). Run this manually whenever you've edited `info.csv`
-   locally and want the bucket's shared copy to catch up — `scrape_tv.py` no longer uploads it
-   on every run, only reads the local file.
-3. `migrate_ohlcv()` — **run this once, before ever running `scrape_tv.py`.** It consolidates
-   the legacy per-symbol CSVs under `data/raw/ohlcv/stocks/<SYMBOL>.csv` and
-   `data/raw/ohlcv/indices/<SYMBOL>.csv` (written by an older, pre-DuckDB version of
-   `scrape_tv.py`) into a single warehouse file, `data/warehouse/tv_ohlcv.duckdb` — stocks into its
-   `fact_stock_ohlcv` table, indices into `fact_index_ohlcv` — looking up each symbol's
-   `Exchange`/`Asset` from `info.csv`, and uploads it to `cse-ready`. `scrape_tv.py`
-   pulls/pushes that exact same file, so it appends new trading days onto this migrated
-   history instead of starting fresh. Safe to re-run: if a table already has rows (locally or
-   in the bucket copy), that type is skipped rather than duplicating data.
-4. `migrate_financials()` — uploads `data/raw/financials/*.json` →
-   `cse-scraped/tv_financials/`, skipping anything already uploaded.
-5. `migrate_news()` — **run this once, before ever running `scrape_boursenews.py`.** Loads
-   `data/raw/news/boursenews.json` into a `boursenews.duckdb` warehouse (table `articles`,
-   deduplicated by URL) and uploads it to `cse-scraped/news/boursenews.duckdb`. `scrape_boursenews.py`
-   pulls/pushes that exact same file, so it appends newly scraped articles onto this migrated
-   history instead of starting fresh. Safe to re-run: rows already present (by URL) aren't
-   duplicated.
 
 ### Notes
 
@@ -211,11 +168,6 @@ What it does, in order:
 
 ### 3. TradingView OHLCV history (`src/scrape/scrape_tv.py`)
 
-> **Run `python -m src.storage.migrate_raw` first** if you have legacy per-symbol CSVs under
-> `data/raw/ohlcv/stocks/` or `data/raw/ohlcv/indices/` — its `migrate_ohlcv()` step seeds
-> `stocks_tv.duckdb`/`indices_tv.duckdb` with that history so this script builds on it instead
-> of starting from scratch. See "Migrating existing local files into the buckets" above.
-
 ```bash
 python -m src.scrape.scrape_tv
 ```
@@ -235,17 +187,11 @@ the shared canonical manifest, including on a machine that never had that file l
 3. Uploads `tv_ohlcv.duckdb` back to `cse-ready` — only if at least one symbol actually got
    new rows this run.
 
-If `cse-ready/info.csv` doesn't exist yet, this fails fast with a clear error pointing at
-`python -m src.storage.migrate_raw` — run that first (see above). And since this reads the
-bucket copy, editing your local `info.csv` has no effect on the next `scrape_tv.py` run until
-you run `migrate_raw` again to push the edit up.
+If `cse-ready/info.csv` doesn't exist yet, this fails fast with a clear error. And since this
+reads the bucket copy, editing your local `info.csv` has no effect on the next `scrape_tv.py`
+run until it's re-uploaded to the bucket.
 
 ### 4. News scraping (`src/scrape/scrape_boursenews.py`)
-
-> **Run `python -m src.storage.migrate_raw` first** if you have a legacy `data/raw/news/boursenews.json`
-> — its `migrate_news()` step seeds `boursenews.duckdb` with that history so this script builds
-> on it instead of starting from scratch. See "Migrating existing local files into the buckets"
-> above.
 
 ```bash
 python -m src.scrape.scrape_boursenews
@@ -306,38 +252,6 @@ par-value splits and bonus shares, and computes market-cap/turnover/dominance/sp
 overwriting it (`CREATE OR REPLACE TABLE`) rather than appending, since the full history is
 recomputed from `daily_bulletins.duckdb` on every run, not incrementally extended. Run this
 daily, after `extract_daily.py`, so `cse_prices.duckdb` reflects the latest bulletin.
-
-### 7. Fundamentals & KPIs (`src/transform/process_financials.py`)
-
-> Requires `cse-ready/cse_prices.duckdb` to already exist — run `process_daily.py` first.
-
-```bash
-python -m src.transform.process_financials
-```
-
-`ProcessFinancials` pulls `cse-extracted/tv_financials.duckdb` read-only and builds income
-statement, balance sheet, and cash flow statement tables, picking columns per symbol's industry
-template (`INCOME_STATEMENT_COLUMNS`/`BALANCE_SHEET_COLUMNS`/`CASH_FLOW_COLUMNS` in
-`constants.py`, keyed by `SYMBOLS_INDUSTRY`). From those it computes:
-
-- **Fundamentals-based KPIs** (one row per `Symbol`/`fiscal_period`): operating/net margin, ROE,
-  ROA, ROIC, debt-to-equity, current/quick ratio, asset/receivables turnover, revenue/equity
-  CAGR and growth.
-- **Market-based KPIs**: `process_market_data()` reads the latest date's rows from
-  `cse-ready/cse_prices.duckdb`, derives `Number_of_Shares` as
-  `round(Market_Capitalization / Close)` (that column is dropped from `cse_prices.duckdb` itself,
-  so it's recomputed here), joins the latest fiscal period of each statement plus the current
-  year's dividends, and computes P/E, P/S, P/B, P/FCF, P/CF, EV/S, EPS, dividend yield, and
-  dividend payout.
-
-`process_kpis()` outer-joins every one of the above KPI frames on `Symbol`/`fiscal_period`,
-keeps only each symbol's latest `fiscal_period` row, and drops that column — one row per
-`Symbol`, one column per KPI. `save_fundamentals()` then overwrites `cse-ready/fundamentals.duckdb`
-with 13 tables: `fact_income_statement` (+ its `_total_revenue`/`_oper_income`/`_net_income`
-component breakdowns), `fact_balance_sheet` (+ `_total_assets`/`_total_liabilities`/
-`_total_equity`), `fact_cash_flow_statement` (+ `_cash_operating`/`_cash_investing`/
-`_cash_financing`), and `fact_kpis`. Like `cse_prices.duckdb`, this is a full overwrite each run,
-not an append.
 
 ---
 
