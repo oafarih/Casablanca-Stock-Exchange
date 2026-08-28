@@ -22,6 +22,14 @@ HEADERS_BOURSE_NEWS = {
     ),
     "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
 }
+HEADERS_MEDIAS24 = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+}
 WEBSOCKET_INTERCEPT = """
 window.__wsMessages = [];
 window.__wsRaw = [];

@@ -5,7 +5,7 @@ import duckdb
 import pandas as pd
 
 from src.constants import ROOT_PATH, BUCKET_SCRAPED, BUCKET_READY
-from src.scrape.scrape_news import NEWS_WAREHOUSE_NAME, NEWS_KEY, ensure_articles_table, insert_articles
+from src.scrape.scrape_boursenews import NEWS_WAREHOUSE_NAME, NEWS_KEY, ensure_articles_table, insert_articles
 from src.storage.client import get_client, object_exists
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
 

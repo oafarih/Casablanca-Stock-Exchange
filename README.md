@@ -1,6 +1,6 @@
 # Casablanca Stock Exchange — data toolkit
 
-Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's media site, structured DuckDB extracts, optional daily OHLCV history via TradingView, and scraped boursenews.ma articles.
+Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's media site, structured DuckDB extracts, optional daily OHLCV history via TradingView, and scraped boursenews.ma / medias24.com news articles.
 
 ---
 
@@ -11,7 +11,7 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 | **Download PDFs** | Fetches official French daily bulletins (`BCFR_YYYYMMDD`) from [Casablanca Bourse media](https://media.casablanca-bourse.com/), uploaded straight to object storage. |
 | **Extract tables** | Parses those PDFs with `pdfplumber` and loads structured rows into a DuckDB warehouse (prices, transactions, index closes). |
 | **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by an `info.csv` manifest, into two more DuckDB warehouses (stocks, indices). |
-| **News scraping** | Scrapes boursenews.ma market articles and stores them, deduplicated by URL, in a DuckDB warehouse. |
+| **News scraping** | Scrapes boursenews.ma and medias24.com "Le Boursier" market articles and stores them, deduplicated by URL, in a DuckDB warehouse per source. |
 
 The codebase encodes the exchange's naming conventions (listed companies, MASI family indices, sectors, segments) in `src/constants.py` so parsers can validate and align rows with official terminology.
 
@@ -25,7 +25,7 @@ The `data/` directory is **gitignored**; create it locally. Typical layout after
 data/
 ├── raw/
 │   ├── daily/     # *_daily_report.pdf — legacy local copies; scraper no longer writes here
-│   ├── news/      # boursenews.json — legacy local copy; scrape_news.py no longer writes here
+│   ├── news/      # boursenews.json — legacy local copy; scrape_boursenews.py no longer writes here
 │   └── ohlcv/
 │       ├── info.csv   # columns: Exchange, Symbol, Type (stocks|indices), Asset, Sector, Sector_Abbreviation
 │       ├── stocks/    # legacy per-symbol CSVs; scrape_tv.py no longer reads/writes here
@@ -39,8 +39,8 @@ input data:
 
 - `data/warehouse/` — local DuckDB files, one per named warehouse, each synced to a bucket at
   the start/end of the script that owns it: `daily_bulletins.duckdb` ↔ `cse-extracted`,
-  `tv_ohlcv.duckdb` ↔ `cse-ready`, `boursenews.duckdb` ↔ `cse-scraped` (under `news/`). See
-  `src/storage/warehouse.py`.
+  `tv_ohlcv.duckdb` ↔ `cse-ready`, `boursenews.duckdb` / `leboursier.duckdb` ↔ `cse-scraped`
+  (under `news/`). See `src/storage/warehouse.py`.
 - `data/database/` — the buckets container's own on-disk data (see "Storage backend" below).
 
 Paths are defined in `src/constants.py`: `ROOT_PATH` is the repo root; everything else
@@ -84,7 +84,7 @@ This starts two containers:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw daily bulletin PDFs under `daily_bulletins/` (immutable source of truth), and `news/boursenews.duckdb` — scraped boursenews.ma articles. |
+| `cse-scraped` | Raw daily bulletin PDFs under `daily_bulletins/` (immutable source of truth), and `news/boursenews.duckdb` / `news/leboursier.duckdb` — scraped boursenews.ma / medias24.com articles. |
 | `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated tables extracted from the daily PDFs. |
 | `cse-ready` | `tv_ohlcv.duckdb` (tables `fact_stock_ohlcv` and `fact_index_ohlcv`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it. |
 
@@ -141,9 +141,9 @@ python -m src.storage.migrate_raw
    in the bucket copy), that type is skipped rather than duplicating data.
 4. `migrate_financials()` — uploads `data/raw/financials/*.json` →
    `cse-scraped/tv_financials/`, skipping anything already uploaded.
-5. `migrate_news()` — **run this once, before ever running `scrape_news.py`.** Loads
+5. `migrate_news()` — **run this once, before ever running `scrape_boursenews.py`.** Loads
    `data/raw/news/boursenews.json` into a `boursenews.duckdb` warehouse (table `articles`,
-   deduplicated by URL) and uploads it to `cse-scraped/news/boursenews.duckdb`. `scrape_news.py`
+   deduplicated by URL) and uploads it to `cse-scraped/news/boursenews.duckdb`. `scrape_boursenews.py`
    pulls/pushes that exact same file, so it appends newly scraped articles onto this migrated
    history instead of starting fresh. Safe to re-run: rows already present (by URL) aren't
    duplicated.
@@ -237,7 +237,7 @@ If `cse-ready/info.csv` doesn't exist yet, this fails fast with a clear error po
 bucket copy, editing your local `info.csv` has no effect on the next `scrape_tv.py` run until
 you run `migrate_raw` again to push the edit up.
 
-### 4. News scraping (`src/scrape/scrape_news.py`)
+### 4. News scraping (`src/scrape/scrape_boursenews.py`)
 
 > **Run `python -m src.storage.migrate_raw` first** if you have a legacy `data/raw/news/boursenews.json`
 > — its `migrate_news()` step seeds `boursenews.duckdb` with that history so this script builds
@@ -245,7 +245,7 @@ you run `migrate_raw` again to push the edit up.
 > above.
 
 ```bash
-python -m src.scrape.scrape_news
+python -m src.scrape.scrape_boursenews
 ```
 
 Scrapes boursenews.ma's "marchés" article listing pages. Each run:
@@ -260,6 +260,35 @@ Scrapes boursenews.ma's "marchés" article listing pages. Each run:
    with `ON CONFLICT ... DO NOTHING`). A failed fetch is still inserted, with `error` set and
    the article-body fields left `NULL`, so it doesn't silently disappear.
 5. Uploads `boursenews.duckdb` back to `cse-scraped/news/`.
+
+### 5. News scraping (`src/scrape/scrape_leboursier.py`)
+
+medias24.com sits behind a Cloudflare JS challenge, so — unlike `scrape_boursenews.py` — this
+one can't use plain `requests` for the listing pages. It uses a hybrid approach instead:
+
+- **Listing pages** (`https://medias24.com/categorie/leboursier/page/N/`) are loaded through a
+  real Selenium/Chrome session (same stealth-flag setup as `scrape_financials.py`). Cloudflare's
+  challenge only resolves on the *first* navigation of a fresh browser session — reusing one
+  driver across multiple page loads gets the second navigation stuck on the challenge
+  indefinitely — so each listing page load spins up and tears down its own short-lived driver.
+- **Article bodies** are fetched from the WordPress REST API
+  (`https://medias24.com/wp-json/wp/v2/posts/{id}`), which is *not* behind the Cloudflare
+  challenge, via plain `requests` — far faster than loading every article page with Selenium.
+  The numeric post id is parsed out of the article URL (`...-{id}/`).
+
+```bash
+python -m src.scrape.scrape_leboursier
+```
+
+Same overall flow as `scrape_boursenews.py` (pull `cse-scraped/news/leboursier.duckdb`, read
+existing URLs, walk listing pages collecting new ones, fetch+insert, push back), with an
+`articles` table shaped for what this source actually exposes: `post_id`, `category`, `excerpt`,
+`body`, `image_url`, `tags` (from the REST API), plus `title_listing`/`date_listing`/
+`excerpt_listing` captured from the listing card. There were **465 listing pages** (~13
+articles/page, so roughly 6,000 articles) at the time this was written — set `SCRAPE_ALL = True`
+at the bottom of the script for the first run to backfill all of them (expect it to take well
+over an hour, given a fresh browser per listing page), then switch it back to `False` for daily
+incremental runs, which only check the first few pages for anything new.
 
 ---
 
