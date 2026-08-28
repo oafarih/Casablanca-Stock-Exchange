@@ -3,7 +3,7 @@ import json
 import duckdb
 import pandas as pd
 
-from src.constants import BUCKET_SCRAPED, BUCKET_EXTRACTED
+from src.constants import BUCKET_EXTRACTED, BUCKET_SCRAPED
 from src.storage.client import get_client
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
 
@@ -19,14 +19,15 @@ TARGET_COLS = [
     "cash_f_operating_activities",
     "cash_f_investing_activities",
     "cash_f_financing_activities",
-    "free_cash_flow"
+    "free_cash_flow",
 ]
 DIVIDENDS_COLS = [
     "dividend_ex_date",
     "dividend_payment_date",
     "dividend_type",
-    "dividend_amount"
+    "dividend_amount",
 ]
+
 
 def ensure_tables(con) -> None:
     con.execute("""
@@ -47,11 +48,13 @@ def ensure_tables(con) -> None:
         )
     """)
 
+
 def already_extracted(con, symbol: str) -> bool:
     row = con.execute(
         "SELECT 1 FROM fact_financials_statements WHERE Symbol = ? LIMIT 1", [symbol]
     ).fetchone()
     return row is not None
+
 
 def list_financials_symbols(client) -> list[str]:
     symbols: list[str] = []
@@ -62,6 +65,7 @@ def list_financials_symbols(client) -> list[str]:
             if key.endswith(".json"):
                 symbols.append(key.rsplit("/", 1)[-1].removesuffix(".json"))
     return sorted(symbols)
+
 
 def extract_financials(con, client, symbol: str) -> bool:
     key = f"tv_financials/{symbol}.json"
@@ -79,26 +83,43 @@ def extract_financials(con, client, symbol: str) -> bool:
     if not financials_raw:
         return False
 
-    financials = {k.replace("_fy_h", ""): v for k, v in financials_raw.items() if k.endswith("_fy_h")}
-    financials = {k: v for k, v in financials.items() if len(v) == len(financials["fiscal_period"])}
+    financials = {
+        k.replace("_fy_h", ""): v
+        for k, v in financials_raw.items()
+        if k.endswith("_fy_h")
+    }
+    financials = {
+        k: v
+        for k, v in financials.items()
+        if len(v) == len(financials["fiscal_period"])
+    }
     financials = pd.DataFrame(financials).sort_values("fiscal_period")
 
     value_cols = [c for c in financials.columns if c != "fiscal_period"]
-    financials[value_cols] = financials[value_cols].apply(pd.to_numeric, errors="coerce")
+    financials[value_cols] = financials[value_cols].apply(
+        pd.to_numeric, errors="coerce"
+    )
 
     dividends = {col: financials_raw[col + "_h"] for col in DIVIDENDS_COLS}
     dividends = pd.DataFrame(dividends)
-    dividends["dividend_ex_date"] = pd.to_datetime(dividends["dividend_ex_date"], unit="s").dt.floor("D")
-    dividends["dividend_payment_date"] = pd.to_datetime(dividends["dividend_payment_date"], unit="s").dt.floor("D")
+    dividends["dividend_ex_date"] = pd.to_datetime(
+        dividends["dividend_ex_date"], unit="s"
+    ).dt.floor("D")
+    dividends["dividend_payment_date"] = pd.to_datetime(
+        dividends["dividend_payment_date"], unit="s"
+    ).dt.floor("D")
     dividends = dividends.sort_values("dividend_ex_date")
     dividends.insert(0, "Symbol", symbol)
 
-    statements = financials.melt(id_vars="fiscal_period", var_name="metric", value_name="value")
+    statements = financials.melt(
+        id_vars="fiscal_period", var_name="metric", value_name="value"
+    )
     statements.insert(0, "Symbol", symbol)
 
     con.execute("INSERT INTO fact_financials_statements SELECT * FROM statements")
     con.execute("INSERT INTO fact_financials_dividends SELECT * FROM dividends")
     return True
+
 
 def main() -> None:
     client = get_client()
@@ -109,7 +130,9 @@ def main() -> None:
 
     symbols = list_financials_symbols(client)
     pending = [s for s in symbols if not already_extracted(con, s)]
-    print(f"{len(symbols)} symbol(s) in {BUCKET_SCRAPED}/tv_financials/, {len(pending)} pending extraction.")
+    print(
+        f"{len(symbols)} symbol(s) in {BUCKET_SCRAPED}/tv_financials/, {len(pending)} pending extraction."
+    )
 
     extracted = 0
     for symbol in pending:
@@ -128,6 +151,7 @@ def main() -> None:
         push_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
     else:
         print("Nothing new — warehouse file not re-uploaded.")
+
 
 if __name__ == "__main__":
     main()

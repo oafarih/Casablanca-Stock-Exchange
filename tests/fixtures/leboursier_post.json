@@ -1,0 +1,15 @@
+{
+  "id": 123456,
+  "date": "2025-01-12T10:00:00",
+  "link": "https://medias24.com/2025/01/12/attijariwafa-bank-resultats-2025-123456/",
+  "title": {"rendered": "Attijariwafa Bank publie ses résultats"},
+  "excerpt": {"rendered": "<p>Le groupe bancaire annonce une croissance de 10%.</p>"},
+  "content": {"rendered": "<div class=\"ads\">ignored</div><p>Premier paragraphe.</p><p>Deuxième paragraphe.</p>"},
+  "categories": [{"name": "Le Boursier"}],
+  "_embedded": {
+    "wp:featuredmedia": [{"source_url": "https://medias24.com/images/attijariwafa.jpg"}],
+    "wp:term": [
+      [{"taxonomy": "post_tag", "name": "Banques"}, {"taxonomy": "post_tag", "name": "Bourse"}]
+    ]
+  }
+}

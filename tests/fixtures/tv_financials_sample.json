@@ -1,0 +1,29 @@
+{
+  "financial_data": [
+    {
+      "data": {
+        "p": [
+          {
+            "v": {
+              "fiscal_period_fy_h": [2022, 2023],
+              "total_revenue_fy_h": [1000.0, 1200.0],
+              "oper_income_fy_h": [300.0, 360.0],
+              "net_income_fy_h": [200.0, 240.0],
+              "total_assets_fy_h": [5000.0, 5500.0],
+              "total_liabilities_fy_h": [2000.0, 2100.0],
+              "total_equity_fy_h": [3000.0, 3400.0],
+              "cash_f_operating_activities_fy_h": [250.0, 280.0],
+              "cash_f_investing_activities_fy_h": [-100.0, -120.0],
+              "cash_f_financing_activities_fy_h": [-50.0, -60.0],
+              "free_cash_flow_fy_h": [150.0, 160.0],
+              "dividend_ex_date_h": [1672531200, 1704067200],
+              "dividend_payment_date_h": [1675209600, 1706745600],
+              "dividend_type_h": ["Regular Cash", "Regular Cash"],
+              "dividend_amount_h": [10.0, 12.0]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

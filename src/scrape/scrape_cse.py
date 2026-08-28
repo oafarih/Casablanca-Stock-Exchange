@@ -1,18 +1,21 @@
 import time
 from datetime import date, timedelta
-from dateutil.relativedelta import relativedelta
 
 import requests
 import urllib3
+from dateutil.relativedelta import relativedelta
 
 from src.constants import BUCKET_SCRAPED, HEADERS_CSE
 from src.storage.client import get_client, object_exists
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+
 def download_file(url: str, key: str, session: requests.Session, client) -> bool:
     try:
-        resp = session.get(url, headers=HEADERS_CSE, verify=False, timeout=10, stream=False)
+        resp = session.get(
+            url, headers=HEADERS_CSE, verify=False, timeout=10, stream=False
+        )
         content_type = resp.headers.get("Content-Type", "")
         if "application/json" in content_type or resp.content.strip().startswith(b"{"):
             print(f"Doesn't exist: {key}")
@@ -31,9 +34,10 @@ def download_file(url: str, key: str, session: requests.Session, client) -> bool
 
     except requests.HTTPError as e:
         print(f"HTTP error for {key}: {e}")
-    
+
     except Exception as e:
         print(f"Failed {key}: {e}")
+
 
 def scrape_daily(start_date: date, client, session: requests.Session) -> None:
     today = date.today()
@@ -46,7 +50,7 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
             current += timedelta(days=1)
             continue
 
-        date_str = current.strftime('%Y-%m-%d')
+        date_str = current.strftime("%Y-%m-%d")
         key = f"daily_bulletins/{date_str}_daily_report.pdf"
 
         if object_exists(client, BUCKET_SCRAPED, key):
@@ -54,8 +58,8 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
             current += timedelta(days=1)
             continue
         else:
-            ymd = current.strftime('%Y%m%d')
-            ym = current.strftime('%Y-%m')
+            ymd = current.strftime("%Y%m%d")
+            ym = current.strftime("%Y-%m")
             url = f"https://www.casablanca-bourse.com/sites/default/files/bulletins/{ym}/fr/BCFR_{ymd}.pdf"
             download_file(url, key, session, client)
 
@@ -63,17 +67,17 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
 
         current += timedelta(days=1)
 
+
 def main():
     client = get_client()
     session = requests.Session()
 
-    start_date = date.today().replace(day=20) - relativedelta(months=1) # date(2016, 8, 1)
+    start_date = date.today().replace(day=20) - relativedelta(
+        months=1
+    )  # date(2016, 8, 1)
 
-    scrape_daily(
-        start_date=start_date,
-        client=client,
-        session=session
-    )
+    scrape_daily(start_date=start_date, client=client, session=session)
+
 
 if __name__ == "__main__":
     main()

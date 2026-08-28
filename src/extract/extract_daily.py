@@ -2,13 +2,24 @@ import io
 import re
 
 import duckdb
-import pandas as pd
 import numpy as np
+import pandas as pd
 import pdfplumber
 
-from src.constants import ROOT_PATH, BUCKET_SCRAPED, BUCKET_EXTRACTED, NAME_CHANGE, ISIN_CHANGE, ASSETS, INDEXES, SECTORS, TABLE_TITLES_DAILY
+from src.constants import (
+    ASSETS,
+    BUCKET_EXTRACTED,
+    BUCKET_SCRAPED,
+    INDEXES,
+    ISIN_CHANGE,
+    NAME_CHANGE,
+    ROOT_PATH,
+    SECTORS,
+    TABLE_TITLES_DAILY,
+)
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
+
 
 def get_text(pdf_source) -> dict[int, str]:
     text: dict[int, str] = {}
@@ -17,7 +28,10 @@ def get_text(pdf_source) -> dict[int, str]:
             text[i] = page.extract_text() or ""
     return text
 
-def get_table_pages(content: dict[int, str], titles: dict[str, list[str]]) -> dict[str, list[int]]:
+
+def get_table_pages(
+    content: dict[int, str], titles: dict[str, list[str]]
+) -> dict[str, list[int]]:
     table_pages: dict[str, list[int]] = {}
     for page_num, page_content in content.items():
         norm_content = page_content.lower().replace(" ", "").replace("-", "")
@@ -30,14 +44,17 @@ def get_table_pages(content: dict[int, str], titles: dict[str, list[str]]) -> di
                     break
     return table_pages
 
+
 def format_numbers(line: str) -> list:
     tokens = line.split()
     merged = []
     i = 0
     while i < len(tokens):
-        if (i + 1 < len(tokens) and
-            re.match(r'^\d+$', tokens[i]) and
-            re.match(r'^\d+,\d+$', tokens[i + 1])):
+        if (
+            i + 1 < len(tokens)
+            and re.match(r"^\d+$", tokens[i])
+            and re.match(r"^\d+,\d+$", tokens[i + 1])
+        ):
             merged.append(tokens[i] + tokens[i + 1])
             i += 2
         else:
@@ -45,18 +62,21 @@ def format_numbers(line: str) -> list:
             i += 1
     return merged
 
+
 def _fr_float(tokens: list[str]) -> float:
     return float("".join(tokens).replace(",", "."))
+
 
 def _fr_int(tokens: list[str]) -> int:
     return int("".join(tokens))
 
+
 def _find_best_split(
-        middle: list[str],
-        decimal_tok: str,
-        price: float,
-        contracts: int,
-    ) -> tuple[int, float] | None:
+    middle: list[str],
+    decimal_tok: str,
+    price: float,
+    contracts: int,
+) -> tuple[int, float] | None:
     _decimal = re.compile(r"^\d+,\d+$")
     _integer = re.compile(r"^\d+$")
     candidates = []
@@ -76,8 +96,14 @@ def _find_best_split(
         lot_clean = contracts > 0 and qty % contracts == 0
 
         candidates.append(
-            dict(k=k, qty=qty, qty_mad=qty_mad,
-                 direct=direct, ratio_clean=ratio_clean, lot_clean=lot_clean)
+            {
+                "k": k,
+                "qty": qty,
+                "qty_mad": qty_mad,
+                "direct": direct,
+                "ratio_clean": ratio_clean,
+                "lot_clean": lot_clean,
+            }
         )
 
     if not candidates:
@@ -100,6 +126,7 @@ def _find_best_split(
     best = scored[0]
     return best["qty"], best["qty_mad"]
 
+
 def format_transactions_numbers(line: str) -> dict | None:
     _decimal = re.compile(r"^\d+,\d+$")
     _integer = re.compile(r"^\d+$")
@@ -108,8 +135,7 @@ def format_transactions_numbers(line: str) -> dict | None:
         line = line.split("Séance", 1)[0].strip()
         tokens = line.split()
         first_comma_idx = next(
-            (i for i, token in enumerate(tokens) if "," in token),
-            None
+            (i for i, token in enumerate(tokens) if "," in token), None
         )
         if first_comma_idx is not None and first_comma_idx + 1 < len(tokens):
             del tokens[first_comma_idx + 1]
@@ -125,7 +151,7 @@ def format_transactions_numbers(line: str) -> dict | None:
         return None
 
     D1, D2 = dec_positions[0], dec_positions[1]
-    contract_tokens = tokens[D2 + 1:]
+    contract_tokens = tokens[D2 + 1 :]
     if not contract_tokens or not all(_integer.match(t) for t in contract_tokens):
         return None
 
@@ -140,12 +166,7 @@ def format_transactions_numbers(line: str) -> dict | None:
     asset = " ".join(tokens[: j + 1])
     middle = tokens[D1 + 1 : D2]
 
-    result = _find_best_split(
-        middle,
-        tokens[D2],
-        price,
-        contracts
-    )
+    result = _find_best_split(middle, tokens[D2], price, contracts)
     if result is None:
         return {
             "_parse_warning": "no valid split found",
@@ -165,21 +186,20 @@ def format_transactions_numbers(line: str) -> dict | None:
         "Number_of_Contracts": contracts,
     }
 
+
 def check_numeric_or_status(tok: str) -> bool:
     if tok in ("-", "T", "NT", "S"):
         return True
-    if re.match(r"^\d+,\d+$", tok):
-        return True
-    return False
+    return bool(re.match(r"^\d+,\d+$", tok))
+
 
 def clean_numeric_series(
-        series: pd.Series,
-        dash_replacement=None,
-        empty_to_nan: bool = False,
-    ) -> pd.Series:
-    cleaned = (
-        series.str.replace(" ", "", regex=False)
-              .str.replace(",", ".", regex=False)
+    series: pd.Series,
+    dash_replacement=None,
+    empty_to_nan: bool = False,
+) -> pd.Series:
+    cleaned = series.str.replace(" ", "", regex=False).str.replace(
+        ",", ".", regex=False
     )
     if empty_to_nan:
         cleaned = cleaned.replace("", np.nan)
@@ -187,15 +207,25 @@ def clean_numeric_series(
         cleaned = cleaned.replace("-", dash_replacement)
     return pd.to_numeric(cleaned, errors="coerce")
 
-def extract_capital_sector_par(line: str, date: pd.DatetimeIndex) -> tuple[str | None, str | None, str | None]:
+
+def extract_capital_sector_par(
+    line: str, date: pd.DatetimeIndex
+) -> tuple[str | None, str | None, str | None]:
     tokens = line.split()
     for i, tok in enumerate(tokens):
-        if tok in SECTORS.keys() and i > 0:
+        if tok in SECTORS and i > 0:
             sector = tok
-            par_value = tokens[i - 1] if date > pd.to_datetime("2019-12-06") else tokens[i - 2]
-            capital = "".join(tokens[: i - 1] if date > pd.to_datetime("2019-12-06") else tokens[: i - 2])
+            par_value = (
+                tokens[i - 1] if date > pd.to_datetime("2019-12-06") else tokens[i - 2]
+            )
+            capital = "".join(
+                tokens[: i - 1]
+                if date > pd.to_datetime("2019-12-06")
+                else tokens[: i - 2]
+            )
             return capital, sector, par_value
     return None, None, None
+
 
 def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     _OHLC_FULL_COLS = [
@@ -209,7 +239,7 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
         "High",
         "Low",
         "Best_Bid",
-        "Best_Offer"
+        "Best_Offer",
     ]
     rows: list[list] = []
 
@@ -221,7 +251,7 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
         isin = isin_match.group()
         capital, sector, par_value = extract_capital_sector_par(line, date)
 
-        tokens = format_numbers(line[isin_match.end():].strip())
+        tokens = format_numbers(line[isin_match.end() :].strip())
 
         desig_tokens: list[str] = []
         rest_tokens: list[str] = []
@@ -256,7 +286,11 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
             best_offer = None
 
         designation = " ".join(desig_tokens)
-        row = [isin, designation, capital, sector, par_value] + price_tokens[:4] + [best_bid, best_offer]
+        row = (
+            [isin, designation, capital, sector, par_value]
+            + price_tokens[:4]
+            + [best_bid, best_offer]
+        )
         rows.append(row)
 
     if not rows:
@@ -270,17 +304,18 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
         df = df.loc[df["ISIN"].isin(ASSETS.keys())]
 
     df["Asset"] = df.apply(
-        lambda row: ASSETS[row["ISIN"]]
-        if (row["Asset"] == "" or row["Asset"] not in ASSETS.values())
-        and row["ISIN"] in ASSETS else row["Asset"],
-        axis=1
+        lambda row: (
+            ASSETS[row["ISIN"]]
+            if (row["Asset"] == "" or row["Asset"] not in ASSETS.values())
+            and row["ISIN"] in ASSETS
+            else row["Asset"]
+        ),
+        axis=1,
     )
 
     for col in _OHLC_FULL_COLS:
         if col not in ("ISIN", "Asset", "Sector_Abbreviation"):
-            df[col] = clean_numeric_series(
-                df[col].astype(str), dash_replacement=np.nan
-            )
+            df[col] = clean_numeric_series(df[col].astype(str), dash_replacement=np.nan)
 
     for col in ("Open", "High", "Low"):
         df[col] = df[col].fillna(df["Close"])
@@ -291,6 +326,7 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
 
     return df
 
+
 def process_asset_transactions(text: str) -> pd.DataFrame:
     _TRANSACTIONS_FULL_COLS = [
         "Asset",
@@ -298,7 +334,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         "Quantity",
         "Quantity_MAD",
         "Number_of_Contracts",
-        "Market"
+        "Market",
     ]
     _END_TITLE = "TOTAL GENERAL"
     _MARKET_TITLE = {
@@ -317,7 +353,7 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         "AUGMENTATION DE CAPITAL EN NUMERAIRE",
         "AUGMENTATION PAR CONVERSION D'OBLIGATIONS",
         "AUGMENTATION PAR APPORT EN NATURE",
-        "AUGMENTATION PAR CONVERSION DE DIVIDENDES"
+        "AUGMENTATION PAR CONVERSION DE DIVIDENDES",
     ]
     if not re.search(r"\d+,\d+", text):
         return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
@@ -334,7 +370,9 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         if _END_TITLE in line:
             break
 
-        matched_market = next((m for title, m in _MARKET_TITLE.items() if title in line), None)
+        matched_market = next(
+            (m for title, m in _MARKET_TITLE.items() if title in line), None
+        )
         if matched_market is not None:
             market = matched_market
             continue
@@ -370,25 +408,26 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
 
     return df[_TRANSACTIONS_FULL_COLS]
 
+
 def process_index_close(text: str) -> pd.DataFrame:
     rows = []
-    for line in text.split('\n'):
-        if not line.strip().startswith('MASI'):
+    for line in text.split("\n"):
+        if not line.strip().startswith("MASI"):
             continue
 
-        pct_match = re.search(r'-?\d+[,\.]\d+\s*%', line)
+        pct_match = re.search(r"-?\d+[,\.]\d+\s*%", line)
         if not pct_match:
             continue
-        line = line[:pct_match.start()].strip()
+        line = line[: pct_match.start()].strip()
 
-        if re.match(r'^MASI 20\b', line):
-            name = 'MASI 20'
-            value = line[len('MASI 20'):].strip()
+        if re.match(r"^MASI 20\b", line):
+            name = "MASI 20"
+            value = line[len("MASI 20") :].strip()
         else:
-            value_match = re.search(r'(\d[\d\s]*(?:,\d+)?)$', line)
+            value_match = re.search(r"(\d[\d\s]*(?:,\d+)?)$", line)
             if not value_match:
                 continue
-            name = line[:value_match.start()].strip()
+            name = line[: value_match.start()].strip()
             value = value_match.group(1).strip()
 
         rows.append([name, value])
@@ -398,6 +437,7 @@ def process_index_close(text: str) -> pd.DataFrame:
     df = df.loc[df["Asset"].isin(INDEXES)]
     df["Close"] = clean_numeric_series(df["Close"])
     return df
+
 
 def ensure_tables(con) -> None:
     con.execute("""
@@ -442,11 +482,13 @@ def ensure_tables(con) -> None:
         )
     """)
 
+
 def already_ingested(con, source_key: str) -> bool:
     row = con.execute(
         "SELECT 1 FROM _ingested_daily WHERE source_key = ?", [source_key]
     ).fetchone()
     return row is not None
+
 
 def list_daily_pdf_keys(client) -> list[str]:
     keys: list[str] = []
@@ -457,6 +499,7 @@ def list_daily_pdf_keys(client) -> list[str]:
                 keys.append(obj["Key"])
     return sorted(keys)
 
+
 def extract_one_pdf(con, client, key: str) -> None:
     date_str = key.rsplit("/", 1)[-1].split("_")[0]
     date = pd.to_datetime(date_str)
@@ -465,9 +508,15 @@ def extract_one_pdf(con, client, key: str) -> None:
     text = get_text(io.BytesIO(pdf_bytes))
     tables_page = get_table_pages(text, TABLE_TITLES_DAILY)
 
-    text_asset_ohlc = "".join([text[p].replace('\xad', '-') for p in tables_page["ASSET_OHLC"]])
-    text_asset_transactions = "".join([text[p].replace('\xad', '-') for p in tables_page["ASSET_TRANSACTIONS"]])
-    text_index_close = "".join([text[p].replace('\xad', '-') for p in tables_page["INDEX_PRICE"]])
+    text_asset_ohlc = "".join(
+        [text[p].replace("\xad", "-") for p in tables_page["ASSET_OHLC"]]
+    )
+    text_asset_transactions = "".join(
+        [text[p].replace("\xad", "-") for p in tables_page["ASSET_TRANSACTIONS"]]
+    )
+    text_index_close = "".join(
+        [text[p].replace("\xad", "-") for p in tables_page["INDEX_PRICE"]]
+    )
 
     df_asset_ohlc = process_asset_ohlc(text_asset_ohlc, date)
     df_asset_transactions = process_asset_transactions(text_asset_transactions)
@@ -478,12 +527,15 @@ def extract_one_pdf(con, client, key: str) -> None:
     df_index_close["Date"] = date
 
     con.execute("INSERT INTO fact_asset_ohlc SELECT * FROM df_asset_ohlc")
-    con.execute("INSERT INTO fact_asset_transactions SELECT * FROM df_asset_transactions")
+    con.execute(
+        "INSERT INTO fact_asset_transactions SELECT * FROM df_asset_transactions"
+    )
     con.execute("INSERT INTO fact_index_close SELECT * FROM df_index_close")
     con.execute(
         "INSERT INTO _ingested_daily (source_key, report_date) VALUES (?, ?)",
         [key, date.date()],
     )
+
 
 def main() -> None:
     db_name = "daily_bulletins"
@@ -496,7 +548,9 @@ def main() -> None:
 
     keys = list_daily_pdf_keys(client)
     pending = [k for k in keys if not already_ingested(con, k)]
-    print(f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/daily_bulletins/, {len(pending)} pending extraction.")
+    print(
+        f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/daily_bulletins/, {len(pending)} pending extraction."
+    )
 
     ingested = 0
     for key in pending:
@@ -513,6 +567,7 @@ def main() -> None:
         push_warehouse(client, db_name, BUCKET_EXTRACTED)
     else:
         print("Nothing new — warehouse file not re-uploaded.")
+
 
 if __name__ == "__main__":
     main()

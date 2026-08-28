@@ -20,3 +20,34 @@ dependencies = [
     "duckdb>=1.5.5",
     "moto>=5.2.3",
 ]
+
+[dependency-groups]
+dev = [
+    "freezegun>=1.5.5",
+    "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
+    "pytest-socket>=0.8.1",
+    "responses>=0.26.2",
+    "ruff>=0.16.5",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "selenium: launches a real Selenium/Chrome session, excluded from the default run",
+]
+addopts = "-m 'not selenium' --disable-socket --allow-unix-socket"
+
+[tool.coverage.run]
+source = ["src"]
+omit = ["__pycache__/*", "*.ipynb"]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+ignore = [
+    "BLE001",
+    "DTZ011",
+]

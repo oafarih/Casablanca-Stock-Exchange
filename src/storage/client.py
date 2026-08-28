@@ -11,6 +11,7 @@ load_dotenv(ROOT_PATH / ".env")
 
 BUCKETS_ENDPOINT = os.environ.get("BUCKETS_ENDPOINT")
 
+
 def get_client():
     user = os.environ.get("BUCKETS_ROOT_USER")
     password = os.environ.get("BUCKETS_ROOT_PASSWORD")

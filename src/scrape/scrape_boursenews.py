@@ -6,16 +6,28 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
-from src.constants import HEADERS_BOURSE_NEWS, BUCKET_SCRAPED
+from src.constants import BUCKET_SCRAPED, HEADERS_BOURSE_NEWS
 from src.storage.client import get_client
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
 
 NEWS_WAREHOUSE_NAME = "boursenews"
 NEWS_KEY = "news/boursenews.duckdb"
 ARTICLE_COLUMNS = [
-    "url", "category", "title", "date", "lead", "body", "image_url", "tags",
-    "title_listing", "date_listing", "author_listing", "excerpt_listing", "error",
+    "url",
+    "category",
+    "title",
+    "date",
+    "lead",
+    "body",
+    "image_url",
+    "tags",
+    "title_listing",
+    "date_listing",
+    "author_listing",
+    "excerpt_listing",
+    "error",
 ]
+
 
 def ensure_articles_table(con) -> None:
     con.execute("""
@@ -36,22 +48,26 @@ def ensure_articles_table(con) -> None:
         )
     """)
 
+
 def existing_urls(con) -> set[str]:
     rows = con.execute("SELECT url FROM articles").fetchall()
     return {normalize_url(r[0]) for r in rows}
 
+
 def normalize_article_record(article: dict) -> dict:
     return {col: article.get(col) for col in ARTICLE_COLUMNS}
+
 
 def insert_articles(con, articles: list[dict]) -> int:
     if not articles:
         return 0
     rows = [normalize_article_record(a) for a in articles]
-    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)
+    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841 (referenced by name in the SQL string below)
     before = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
     con.execute("INSERT INTO articles SELECT * FROM df ON CONFLICT (url) DO NOTHING")
     after = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
     return after - before
+
 
 def normalize_url(url: str) -> str:
     if not url:
@@ -61,11 +77,12 @@ def normalize_url(url: str) -> str:
         u = u[:-1]
     return u
 
+
 def get_total_pages(session: requests.Session) -> int:
     r = session.get(
-        "https://boursenews.ma/articles/marches/{page}".format(page=1),
+        f"https://boursenews.ma/articles/marches/{1}",
         headers=HEADERS_BOURSE_NEWS,
-        timeout=15
+        timeout=15,
     )
     r.encoding = "utf-8"
     soup = BeautifulSoup(r.text, "html.parser")
@@ -78,6 +95,7 @@ def get_total_pages(session: requests.Session) -> int:
     last_link = links[-1]
     m = re.search(r"/(\d+)$", last_link.get("href", "") or "")
     return int(m.group(1)) if m else 1
+
 
 def parse_listing_page(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
@@ -121,6 +139,7 @@ def parse_listing_page(html: str) -> list[dict]:
 
     return results
 
+
 def parse_article(html: str, url: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
 
@@ -132,7 +151,9 @@ def parse_article(html: str, url: str) -> dict:
         category = cat_tag.get_text(strip=True)
 
     title = ""
-    title_block = main_col.find("div", class_="text_article_la_une") if main_col else None
+    title_block = (
+        main_col.find("div", class_="text_article_la_une") if main_col else None
+    )
     if title_block:
         h2 = title_block.find("h2")
         if h2:
@@ -160,12 +181,16 @@ def parse_article(html: str, url: str) -> dict:
             image_url = src if src.startswith("http") else "https://boursenews.ma" + src
 
     body = ""
-    detail = main_col.find("div", class_="article_detail_description") if main_col else None
+    detail = (
+        main_col.find("div", class_="article_detail_description") if main_col else None
+    )
     if detail:
         for unwanted in detail.find_all("div"):
             unwanted.decompose()
         paragraphs = [
-            p.get_text(strip=True) for p in detail.find_all("p") if p.get_text(strip=True)
+            p.get_text(strip=True)
+            for p in detail.find_all("p")
+            if p.get_text(strip=True)
         ]
         body = "\n\n".join(paragraphs)
 
@@ -184,6 +209,7 @@ def parse_article(html: str, url: str) -> dict:
         "tags": tags,
     }
 
+
 def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
     """Single flat record: article page fields + listing-index fields."""
     if not listing:
@@ -195,15 +221,16 @@ def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
     out["excerpt_listing"] = listing.get("excerpt", "")
     return out
 
+
 def fetch_listing_candidates(
-        session: requests.Session,
-        *,
-        start_page: int,
-        last_page: int,
-        skip_urls: set[str],
-        max_new: int | None,
-        delay: float,
-    ) -> list[dict]:
+    session: requests.Session,
+    *,
+    start_page: int,
+    last_page: int,
+    skip_urls: set[str],
+    max_new: int | None,
+    delay: float,
+) -> list[dict]:
     """
     Walk listing pages [start_page, last_page], return listing rows whose URL is not in skip_urls.
 
@@ -216,7 +243,7 @@ def fetch_listing_candidates(
         if max_new is not None and len(candidates) >= max_new:
             break
 
-        url = "https://boursenews.ma/articles/marches/{page}".format(page=page_num)
+        url = f"https://boursenews.ma/articles/marches/{page_num}"
         print(f"[listing {idx}] page {page_num} … ", end="", flush=True)
         try:
             r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
@@ -244,11 +271,12 @@ def fetch_listing_candidates(
 
     return candidates
 
+
 def scrape_full_for_listings(
-        session: requests.Session,
-        listings: list[dict],
-        delay: float,
-    ) -> list[dict]:
+    session: requests.Session,
+    listings: list[dict],
+    delay: float,
+) -> list[dict]:
     results: list[dict] = []
     total = len(listings)
 
@@ -278,16 +306,17 @@ def scrape_full_for_listings(
 
     return results
 
+
 def run(
-        client,
-        *,
-        scrape_all_pages: bool,
-        max_new_articles: int | None,
-        start_page: int,
-        end_page: int | None,
-        listing_delay: float,
-        article_delay: float,
-    ) -> None:
+    client,
+    *,
+    scrape_all_pages: bool,
+    max_new_articles: int | None,
+    start_page: int,
+    end_page: int | None,
+    listing_delay: float,
+    article_delay: float,
+) -> None:
     pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
     con = duckdb.connect(str(WAREHOUSE_PATH / f"{NEWS_WAREHOUSE_NAME}.duckdb"))
     ensure_articles_table(con)
@@ -327,6 +356,7 @@ def run(
 
     push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
     print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{NEWS_KEY}")
+
 
 if __name__ == "__main__":
     SCRAPE_ALL = False

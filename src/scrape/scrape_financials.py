@@ -11,12 +11,14 @@ from webdriver_manager.chrome import ChromeDriverManager
 from src.constants import BUCKET_READY, BUCKET_SCRAPED, WEBSOCKET_INTERCEPT
 from src.storage.client import get_client
 
+
 def get_symbols(client) -> list[str]:
     info_bytes = client.get_object(Bucket=BUCKET_READY, Key="info.csv")["Body"].read()
     df_info = pd.read_csv(io.BytesIO(info_bytes))
     df_info = df_info.loc[df_info["Type"] == "stocks"]
     df_info["Exchange-Symbol"] = df_info["Exchange"] + "-" + df_info["Symbol"]
     return df_info["Exchange-Symbol"].to_list()
+
 
 def setup_driver():
     options = Options()
@@ -35,9 +37,12 @@ def setup_driver():
     )
     driver.execute_cdp_cmd(
         "Page.addScriptToEvaluateOnNewDocument",
-        {"source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"},
+        {
+            "source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+        },
     )
     return driver
+
 
 def get_financials(client, driver, symbol: str) -> list:
     key = f"tv_financials/{symbol.split('-')[-1]}.json"
@@ -56,10 +61,15 @@ def get_financials(client, driver, symbol: str) -> list:
 
     messages = driver.execute_script("return window.__wsMessages || [];")
 
-    body = json.dumps({"financial_data": messages}, indent=2, ensure_ascii=False).encode("utf-8")
-    client.put_object(Bucket=BUCKET_SCRAPED, Key=key, Body=body, ContentType="application/json")
+    body = json.dumps(
+        {"financial_data": messages}, indent=2, ensure_ascii=False
+    ).encode("utf-8")
+    client.put_object(
+        Bucket=BUCKET_SCRAPED, Key=key, Body=body, ContentType="application/json"
+    )
     print(f"Uploaded -> {BUCKET_SCRAPED}/{key}")
     return messages
+
 
 def main():
     client = get_client()
@@ -78,6 +88,7 @@ def main():
             time.sleep(3)
     finally:
         driver.quit()
+
 
 if __name__ == "__main__":
     main()

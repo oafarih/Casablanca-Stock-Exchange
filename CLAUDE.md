@@ -14,9 +14,20 @@ not local files — see "Storage backend" below before touching any script.
 ```bash
 uv sync                 # install deps from pyproject.toml / uv.lock (Python >=3.12)
 docker compose up -d    # bring up the object store (required before running any scrape/extract/transform script)
+uv run pytest           # run the test suite (mocked S3/duckdb, no docker/network needed)
+uv run ruff check .     # lint
+uv run ruff format .    # format
 ```
 
-There is no test suite, linter, or CI configured in this repo.
+`tests/` mirrors `src/` (`tests/storage/`, `tests/extract/`, `tests/scrape/`, `tests/transform/`,
+plus `tests/test_constants.py`). Storage/scrape/extract tests mock S3 with `moto` (`mock_aws`,
+autouse fixtures in `tests/conftest.py`) and HTTP with `responses` — never a real endpoint or
+network call. Transform tests build small synthetic DataFrames by hand and call the
+`ProcessPrices`/`ProcessFinancials` methods directly (via `__new__`, bypassing `__init__`'s S3
+pull). Tests that launch a real Selenium/Chrome session are marked `@pytest.mark.selenium` and
+excluded from the default run (`-m 'not selenium'` in `pyproject.toml`); run them explicitly with
+`uv run pytest -m selenium`. CI (`.github/workflows/ci.yml`) runs lint + tests on push/PR to
+`main`, with no docker-compose and no real credentials.
 
 ### Pipeline scripts (run as modules, not files)
 

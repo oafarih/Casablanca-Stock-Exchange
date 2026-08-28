@@ -11,23 +11,37 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
-from src.constants import HEADERS_MEDIAS24, BUCKET_SCRAPED
+from src.constants import BUCKET_SCRAPED, HEADERS_MEDIAS24
 from src.storage.client import get_client
 from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
 
 LEBOURSIER_WAREHOUSE_NAME = "leboursier"
 LEBOURSIER_KEY = "news/leboursier.duckdb"
 ARTICLE_COLUMNS = [
-    "url", "post_id", "category", "title", "date", "excerpt", "body", "image_url", "tags",
-    "title_listing", "date_listing", "excerpt_listing", "error",
+    "url",
+    "post_id",
+    "category",
+    "title",
+    "date",
+    "excerpt",
+    "body",
+    "image_url",
+    "tags",
+    "title_listing",
+    "date_listing",
+    "excerpt_listing",
+    "error",
 ]
 
 LISTING_URL_TMPL = "https://medias24.com/categorie/leboursier/page/{page}/"
 REST_FIELDS = "id,date,link,title,excerpt,content,categories,tags,_links,_embedded"
-REST_URL_TMPL = "https://medias24.com/wp-json/wp/v2/posts/{id}?_embed=1&_fields=" + REST_FIELDS
+REST_URL_TMPL = (
+    "https://medias24.com/wp-json/wp/v2/posts/{id}?_embed=1&_fields=" + REST_FIELDS
+)
 POST_ID_RE = re.compile(r"-(\d+)/?$")
 
 PAGE_LOAD_WAIT = 4.0
+
 
 def ensure_articles_table(con) -> None:
     con.execute("""
@@ -48,22 +62,26 @@ def ensure_articles_table(con) -> None:
         )
     """)
 
+
 def existing_urls(con) -> set[str]:
     rows = con.execute("SELECT url FROM articles").fetchall()
     return {normalize_url(r[0]) for r in rows}
 
+
 def normalize_article_record(article: dict) -> dict:
     return {col: article.get(col) for col in ARTICLE_COLUMNS}
+
 
 def insert_articles(con, articles: list[dict]) -> int:
     if not articles:
         return 0
     rows = [normalize_article_record(a) for a in articles]
-    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)
+    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841 (referenced by name in the SQL string below)
     before = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
     con.execute("INSERT INTO articles SELECT * FROM df ON CONFLICT (url) DO NOTHING")
     after = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
     return after - before
+
 
 def normalize_url(url: str) -> str:
     if not url:
@@ -72,6 +90,7 @@ def normalize_url(url: str) -> str:
     while u.endswith("/"):
         u = u[:-1]
     return u
+
 
 def setup_driver():
     options = Options()
@@ -87,9 +106,12 @@ def setup_driver():
     )
     driver.execute_cdp_cmd(
         "Page.addScriptToEvaluateOnNewDocument",
-        {"source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"},
+        {
+            "source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
+        },
     )
     return driver
+
 
 def _load_listing_html(page_num: int) -> str | None:
     """
@@ -111,8 +133,8 @@ def _load_listing_html(page_num: int) -> str | None:
     finally:
         driver.quit()
 
-def get_total_pages() -> int:
-    html = _load_listing_html(1)
+
+def parse_total_pages(html: str) -> int:
     if not html:
         return 1
     soup = BeautifulSoup(html, "html.parser")
@@ -125,6 +147,12 @@ def get_total_pages() -> int:
         if a.get_text(strip=True).isdigit()
     ]
     return max(nums) if nums else 1
+
+
+def get_total_pages() -> int:
+    html = _load_listing_html(1)
+    return parse_total_pages(html)
+
 
 def parse_listing_page(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
@@ -151,9 +179,8 @@ def parse_listing_page(html: str) -> list[dict]:
         date_tag = card.find("span", class_="date-post")
         date_listing = date_tag.get_text(strip=True) if date_tag else ""
 
-        desc = (
-            card.find("div", class_="description-actus-image")
-            or card.find("div", class_="description-recent")
+        desc = card.find("div", class_="description-actus-image") or card.find(
+            "div", class_="description-recent"
         )
         excerpt_listing = desc.get_text(strip=True) if desc else ""
 
@@ -168,14 +195,15 @@ def parse_listing_page(html: str) -> list[dict]:
 
     return results
 
+
 def fetch_listing_candidates(
-        *,
-        start_page: int,
-        last_page: int,
-        skip_urls: set[str],
-        max_new: int | None,
-        delay: float,
-    ) -> list[dict]:
+    *,
+    start_page: int,
+    last_page: int,
+    skip_urls: set[str],
+    max_new: int | None,
+    delay: float,
+) -> list[dict]:
     """
     Walk listing pages [start_page, last_page], return listing rows whose URL is not in skip_urls.
 
@@ -211,16 +239,21 @@ def fetch_listing_candidates(
 
     return candidates
 
+
 def extract_post_id(url: str) -> int | None:
     m = POST_ID_RE.search(url.rstrip("/"))
     return int(m.group(1)) if m else None
+
 
 def _strip_html_to_text(html: str) -> str:
     soup = BeautifulSoup(html or "", "html.parser")
     for unwanted in soup.find_all(["div", "script", "style"]):
         unwanted.decompose()
-    paragraphs = [p.get_text(strip=True) for p in soup.find_all("p") if p.get_text(strip=True)]
+    paragraphs = [
+        p.get_text(strip=True) for p in soup.find_all("p") if p.get_text(strip=True)
+    ]
     return "\n\n".join(paragraphs)
+
 
 def parse_article(data: dict) -> dict:
     categories = data.get("categories") or []
@@ -250,6 +283,7 @@ def parse_article(data: dict) -> dict:
         "tags": tag_names,
     }
 
+
 def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
     """Single flat record: article fields + listing-index fields."""
     if not listing:
@@ -260,11 +294,12 @@ def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
     out["excerpt_listing"] = listing.get("excerpt_listing", "")
     return out
 
+
 def fetch_full_for_listings(
-        session: requests.Session,
-        listings: list[dict],
-        delay: float,
-    ) -> list[dict]:
+    session: requests.Session,
+    listings: list[dict],
+    delay: float,
+) -> list[dict]:
     results: list[dict] = []
     total = len(listings)
 
@@ -308,17 +343,20 @@ def fetch_full_for_listings(
 
     return results
 
+
 def run(
-        client,
-        *,
-        scrape_all_pages: bool,
-        max_new_articles: int | None,
-        start_page: int,
-        end_page: int | None,
-        listing_delay: float,
-        article_delay: float,
-    ) -> None:
-    pull_warehouse(client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY)
+    client,
+    *,
+    scrape_all_pages: bool,
+    max_new_articles: int | None,
+    start_page: int,
+    end_page: int | None,
+    listing_delay: float,
+    article_delay: float,
+) -> None:
+    pull_warehouse(
+        client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
+    )
     con = duckdb.connect(str(WAREHOUSE_PATH / f"{LEBOURSIER_WAREHOUSE_NAME}.duckdb"))
     ensure_articles_table(con)
 
@@ -353,8 +391,11 @@ def run(
     inserted = insert_articles(con, fetched)
     con.close()
 
-    push_warehouse(client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY)
+    push_warehouse(
+        client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
+    )
     print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{LEBOURSIER_KEY}")
+
 
 if __name__ == "__main__":
     SCRAPE_ALL = False

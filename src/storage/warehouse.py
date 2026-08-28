@@ -1,7 +1,8 @@
-from src.constants import ROOT_PATH, BUCKET_EXTRACTED
+from src.constants import ROOT_PATH
 from src.storage.client import object_exists
 
 WAREHOUSE_PATH = ROOT_PATH / "data" / "warehouse"
+
 
 def pull_warehouse(client, name, bucket, key=None) -> None:
     WAREHOUSE_PATH.mkdir(parents=True, exist_ok=True)
