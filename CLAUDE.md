@@ -1,0 +1,113 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Python data toolkit for **Bourse de Casablanca** (Casablanca Stock Exchange). It scrapes official
+PDF bulletins and TradingView data, extracts them into DuckDB warehouses, and normalizes/transforms
+the result into analysis-ready dataframes. Everything is driven by object storage (S3-compatible),
+not local files — see "Storage backend" below before touching any script.
+
+## Setup & commands
+
+```bash
+uv sync                 # install deps from pyproject.toml / uv.lock (Python >=3.12)
+docker compose up -d    # bring up the object store (required before running any scrape/extract/transform script)
+```
+
+There is no test suite, linter, or CI configured in this repo.
+
+### Pipeline scripts (run as modules, not files)
+
+```bash
+python -m src.scrape.scrape_cse          # download daily bulletin PDFs -> cse-scraped
+python -m src.extract.extract_daily      # parse PDFs -> daily_bulletins.duckdb -> cse-extracted
+python -m src.scrape.scrape_tv           # TradingView OHLCV -> tv_ohlcv.duckdb -> cse-ready
+python -m src.scrape.scrape_financials   # Selenium/TradingView financials JSON -> cse-scraped
+python -m src.extract.extract_financials # parse financials JSON -> tv_financials.duckdb -> cse-extracted
+python -m src.scrape.scrape_boursenews   # boursenews.ma articles -> boursenews.duckdb -> cse-scraped
+python -m src.scrape.scrape_leboursier   # medias24.com "Le Boursier" articles -> leboursier.duckdb -> cse-scraped
+python -m src.transform.process_daily    # normalize daily prices -> cse_prices.duckdb -> cse-ready
+python -m src.transform.process_financials # fundamentals + KPI ratios -> fundamentals.duckdb -> cse-ready
+```
+
+Full step-by-step usage, bucket layout, and the `.env` variables the buckets container needs
+(`BUCKETS_ROOT_USER`, `BUCKETS_ROOT_PASSWORD`, `BUCKETS_ENDPOINT`) are documented in `README.md` —
+read it before changing anything storage-related.
+
+## Architecture
+
+The pipeline has four stages, each its own subpackage under `src/`, and each stage's DuckDB
+warehouse lives in a different bucket:
+
+1. **`src/scrape/`** — fetches raw source material and uploads it as-is to `cse-scraped`
+   (bulletin PDFs under `daily_bulletins/`; TradingView financials JSON under `tv_financials/`).
+   The exception is the news scrapers, `scrape_boursenews.py` and `scrape_leboursier.py`, which
+   parse listing/article pages inline and store the result directly as a DuckDB warehouse
+   (`boursenews.duckdb` / `leboursier.duckdb`, table `articles`) under `news/`, since there's no
+   separate raw-then-extract step for scraped HTML. medias24.com (leboursier) sits behind a
+   Cloudflare JS challenge that blocks plain `requests`, so that one uses a short-lived
+   Selenium/Chrome session per listing page plus the WordPress REST API (not Cloudflare-gated)
+   for article bodies — see the "News scraping" sections in README.md for why.
+2. **`src/extract/`** — parses raw files (`pdfplumber` for PDFs, `json`/`pandas` for TradingView
+   dumps) into typed DuckDB fact tables. Idempotent: each extractor tracks what it has already
+   ingested (an `_ingested_daily` table, or a `SELECT ... WHERE Symbol = ?` check) and only
+   processes new source files per run.
+3. **`src/storage/`** — the sync layer everything else depends on:
+   - `client.py`: `get_client()` builds the boto3 S3 client from `.env`; import this rather than
+     constructing a client anywhere else.
+   - `warehouse.py`: `pull_warehouse()`/`push_warehouse()` — DuckDB is embedded/single-writer, so
+     the pattern is "download the whole `.duckdb` file locally, work on it, upload it back",
+     not a live connection to the bucket. Every extract/transform script starts with
+     `pull_warehouse()` and, if it added rows, ends with `push_warehouse()`.
+4. **`src/transform/`** — classes (`ProcessPrices` in `process_daily.py`, `ProcessFinancials` in
+   `process_financials.py`) that pull a warehouse read-only and produce cleaned/joined pandas
+   DataFrames (splits, bonus shares, market-cap dominance, KPI ratios, etc) for use from
+   notebooks/analysis code. Both also write their output back out, each with a `main()` for
+   running as a daily pipeline step, overwriting (not appending — the full result is recomputed
+   from source warehouses each run) their own warehouse in `cse-ready`:
+   - `ProcessPrices.save_ohlcv()` → `cse_prices.duckdb` (table `fact_ohlcv`). Run
+     `python -m src.transform.process_daily` after `extract_daily.py`.
+   - `ProcessFinancials.save_fundamentals()` → `fundamentals.duckdb` (income
+     statement/balance sheet/cash flow tables plus component breakdowns, and `fact_kpis` — one
+     row per `Symbol`, latest fiscal period only). Its market-based KPIs (P/E, P/S, EV/S, dividend
+     yield, etc, computed in `process_market_data()`) read `cse_prices.duckdb`, so run
+     `python -m src.transform.process_financials` after `process_daily.py`.
+
+`src/constants.py` is the single source of truth for domain data everything else depends on:
+bucket names, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), the current
+`ASSETS`/`REMOVED_ASSETS` listing, MASI index and sector names, and the PDF section-title strings
+(`TABLE_TITLES_DAILY`) parsers match against — including duplicated-letter variants, since some
+bulletin PDFs extract text with doubled characters. When bulletin parsing breaks, check here
+first: a renamed company, changed ISIN, or new sector likely needs an entry added to one of these
+dicts rather than a code change in the parser itself.
+
+`INCOME_STATEMENT_COLUMNS`/`BALANCE_SHEET_COLUMNS`/`CASH_FLOW_COLUMNS` in `constants.py` are
+keyed by industry (`Banking`, `Insurance`, `Real_Estate`, `Other`, from `SYMBOLS_INDUSTRY`) because
+TradingView's financial line items differ by industry template — `ProcessFinancials` selects the
+right column set per symbol based on this mapping.
+
+### Storage backend
+
+Object storage (Silo, an actively-maintained MinIO fork, via `pgsty/silo` — see README for why
+not MinIO CE) runs in Docker, bind-mounted to `./data/database` so data survives container
+restarts/rebuilds. Three buckets, each versioned:
+
+| Bucket | Holds |
+|---|---|
+| `cse-scraped` | Raw bulletin PDFs and TradingView financials JSON (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles. |
+| `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated extraction from daily PDFs. |
+| `cse-ready` | `tv_ohlcv.duckdb`, `info.csv` (symbol manifest driving `scrape_tv.py`), `cse_prices.duckdb` (table `fact_ohlcv` — normalized daily prices from `process_daily.py`), `fundamentals.duckdb` (statement tables + `fact_kpis` from `process_financials.py`). |
+
+`data/` is gitignored entirely — `data/raw/`, `data/warehouse/`, `data/database/` are all local
+working state, not committed. A fresh clone needs `docker compose up -d` plus a real `.env` before
+any script will run; `pull_warehouse()` calls will otherwise start from an empty database rather
+than failing, so a missing `.env`/container is more likely to surface as "why is my data empty"
+than as an explicit error — check `.env` and `docker compose ps` first when debugging that.
+
+## Notebooks
+
+The many top-level `.ipynb` files are exploratory/analysis notebooks, not part of the
+pipeline — they're gitignored (`*.ipynb` in `.gitignore`) and exist only locally. Don't treat them
+as a source of architectural truth; `src/` is.
