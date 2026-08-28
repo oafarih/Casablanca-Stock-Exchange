@@ -4,9 +4,9 @@ import duckdb
 import pandas as pd
 from botocore.exceptions import ClientError
 
-from src.constants import BUCKET_EXTRACTED, BUCKET_READY
+from src.constants import BUCKET_EXTRACTED, BUCKET_READY, ROOT_PATH
 from src.storage.client import get_client
-from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
+from src.storage.warehouse import pull_warehouse, push_warehouse
 
 PRICES_WAREHOUSE_NAME = "cse_prices"
 
@@ -25,7 +25,9 @@ class ProcessPrices:
 
         db_name = "daily_bulletins"
         pull_warehouse(client, db_name, BUCKET_EXTRACTED)
-        con = duckdb.connect(str(WAREHOUSE_PATH / f"{db_name}.duckdb"), read_only=True)
+        con = duckdb.connect(
+            str(ROOT_PATH / "data" / "warehouse" / f"{db_name}.duckdb"), read_only=True
+        )
         try:
             self.df_prices = self.get_tables(con, "asset_ohlc")
             self.df_transactions = self.get_tables(con, "asset_transactions")
@@ -427,7 +429,9 @@ class ProcessPrices:
     def save_ohlcv(self, df: pd.DataFrame) -> None:
         client = get_client()
         pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
-        con = duckdb.connect(str(WAREHOUSE_PATH / f"{PRICES_WAREHOUSE_NAME}.duckdb"))
+        con = duckdb.connect(
+            str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb")
+        )
         try:
             con.execute("CREATE OR REPLACE TABLE fact_ohlcv AS SELECT * FROM df")
         finally:

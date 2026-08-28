@@ -6,9 +6,9 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
-from src.constants import BUCKET_SCRAPED, HEADERS_BOURSE_NEWS
+from src.constants import BUCKET_SCRAPED, HEADERS_BOURSE_NEWS, ROOT_PATH
 from src.storage.client import get_client
-from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
+from src.storage.warehouse import pull_warehouse, push_warehouse
 
 NEWS_WAREHOUSE_NAME = "boursenews"
 NEWS_KEY = "news/boursenews.duckdb"
@@ -318,7 +318,9 @@ def run(
     article_delay: float,
 ) -> None:
     pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
-    con = duckdb.connect(str(WAREHOUSE_PATH / f"{NEWS_WAREHOUSE_NAME}.duckdb"))
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{NEWS_WAREHOUSE_NAME}.duckdb")
+    )
     ensure_articles_table(con)
 
     have = existing_urls(con)

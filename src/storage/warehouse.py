@@ -1,13 +1,12 @@
 from src.constants import ROOT_PATH
 from src.storage.client import object_exists
 
-WAREHOUSE_PATH = ROOT_PATH / "data" / "warehouse"
-
 
 def pull_warehouse(client, name, bucket, key=None) -> None:
-    WAREHOUSE_PATH.mkdir(parents=True, exist_ok=True)
+    warehouse_path = ROOT_PATH / "data" / "warehouse"
+    warehouse_path.mkdir(parents=True, exist_ok=True)
     DB_NAME = f"{name}.duckdb"
-    WAREHOUSE_DB_PATH = WAREHOUSE_PATH / DB_NAME
+    WAREHOUSE_DB_PATH = warehouse_path / DB_NAME
     remote_key = key or DB_NAME
     if WAREHOUSE_DB_PATH.exists():
         return
@@ -20,7 +19,7 @@ def pull_warehouse(client, name, bucket, key=None) -> None:
 
 def push_warehouse(client, name, bucket, key=None) -> None:
     DB_NAME = f"{name}.duckdb"
-    WAREHOUSE_DB_PATH = WAREHOUSE_PATH / DB_NAME
+    WAREHOUSE_DB_PATH = ROOT_PATH / "data" / "warehouse" / DB_NAME
     if not WAREHOUSE_DB_PATH.exists():
         return
     remote_key = key or DB_NAME

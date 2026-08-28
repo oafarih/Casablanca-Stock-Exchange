@@ -3,9 +3,9 @@ import json
 import duckdb
 import pandas as pd
 
-from src.constants import BUCKET_EXTRACTED, BUCKET_SCRAPED
+from src.constants import BUCKET_EXTRACTED, BUCKET_SCRAPED, ROOT_PATH
 from src.storage.client import get_client
-from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
+from src.storage.warehouse import pull_warehouse, push_warehouse
 
 WAREHOUSE_NAME = "tv_financials"
 
@@ -125,7 +125,9 @@ def main() -> None:
     client = get_client()
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
-    con = duckdb.connect(str(WAREHOUSE_PATH / f"{WAREHOUSE_NAME}.duckdb"))
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
+    )
     ensure_tables(con)
 
     symbols = list_financials_symbols(client)

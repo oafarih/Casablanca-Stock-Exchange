@@ -11,9 +11,9 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
-from src.constants import BUCKET_SCRAPED, HEADERS_MEDIAS24
+from src.constants import BUCKET_SCRAPED, HEADERS_MEDIAS24, ROOT_PATH
 from src.storage.client import get_client
-from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
+from src.storage.warehouse import pull_warehouse, push_warehouse
 
 LEBOURSIER_WAREHOUSE_NAME = "leboursier"
 LEBOURSIER_KEY = "news/leboursier.duckdb"
@@ -357,7 +357,9 @@ def run(
     pull_warehouse(
         client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
     )
-    con = duckdb.connect(str(WAREHOUSE_PATH / f"{LEBOURSIER_WAREHOUSE_NAME}.duckdb"))
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{LEBOURSIER_WAREHOUSE_NAME}.duckdb")
+    )
     ensure_articles_table(con)
 
     have = existing_urls(con)

@@ -8,10 +8,11 @@ from src.constants import (
     BUCKET_READY,
     CASH_FLOW_COLUMNS,
     INCOME_STATEMENT_COLUMNS,
+    ROOT_PATH,
     SYMBOLS_INDUSTRY,
 )
 from src.storage.client import get_client
-from src.storage.warehouse import WAREHOUSE_PATH, pull_warehouse, push_warehouse
+from src.storage.warehouse import pull_warehouse, push_warehouse
 
 
 class ProcessFinancials:
@@ -20,7 +21,8 @@ class ProcessFinancials:
         client = get_client()
         pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
         con = duckdb.connect(
-            str(WAREHOUSE_PATH / f"{WAREHOUSE_NAME}.duckdb"), read_only=True
+            str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb"),
+            read_only=True,
         )
         try:
             self.dividends = self.get_dividends(con)
@@ -73,7 +75,8 @@ class ProcessFinancials:
         client = get_client()
         pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
         con = duckdb.connect(
-            str(WAREHOUSE_PATH / f"{PRICES_WAREHOUSE_NAME}.duckdb"), read_only=True
+            str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb"),
+            read_only=True,
         )
         try:
             return con.execute(
@@ -517,7 +520,9 @@ class ProcessFinancials:
 
         client = get_client()
         pull_warehouse(client, WAREHOUSE_NAME, BUCKET_READY)
-        con = duckdb.connect(str(WAREHOUSE_PATH / f"{WAREHOUSE_NAME}.duckdb"))
+        con = duckdb.connect(
+            str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
+        )
         try:
             for table, df in tables.items():  # noqa: PERF102 (df referenced by name in the SQL string below)
                 con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")

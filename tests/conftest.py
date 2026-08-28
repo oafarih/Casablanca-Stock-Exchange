@@ -14,18 +14,15 @@ import src.transform.process_daily as process_daily_module
 import src.transform.process_financials as process_financials_module
 from src.constants import BUCKET_EXTRACTED, BUCKET_READY, BUCKET_SCRAPED
 
-WAREHOUSE_PATH_MODULES = (
+ROOT_PATH_MODULES = (
     warehouse_module,
     scrape_boursenews_module,
     scrape_leboursier_module,
+    scrape_tv_module,
+    extract_daily_module,
     extract_financials_module,
     process_daily_module,
     process_financials_module,
-)
-
-ROOT_PATH_MODULES = (
-    scrape_tv_module,
-    extract_daily_module,
 )
 
 
@@ -52,11 +49,11 @@ def s3_client():
 
 @pytest.fixture(autouse=True)
 def warehouse_path(tmp_path, monkeypatch):
-    for module in WAREHOUSE_PATH_MODULES:
-        monkeypatch.setattr(module, "WAREHOUSE_PATH", tmp_path)
     for module in ROOT_PATH_MODULES:
         monkeypatch.setattr(module, "ROOT_PATH", tmp_path)
-    return tmp_path
+    resolved = tmp_path / "data" / "warehouse"
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 @pytest.fixture
