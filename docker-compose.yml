@@ -38,3 +38,47 @@ services:
       done
       "
     restart: "no"
+
+  dagster-webserver:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    platform: linux/amd64
+    init: true
+    container_name: cse-dagster-webserver
+    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "src.orchestration.definitions"]
+    depends_on:
+      buckets-init:
+        condition: service_completed_successfully
+    environment:
+      BUCKETS_ROOT_USER: ${BUCKETS_ROOT_USER:?set BUCKETS_ROOT_USER in .env}
+      BUCKETS_ROOT_PASSWORD: ${BUCKETS_ROOT_PASSWORD:?set BUCKETS_ROOT_PASSWORD in .env}
+      BUCKETS_ENDPOINT: http://buckets:9000
+      DAGSTER_HOME: /opt/dagster/dagster_home
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data/dagster_home:/opt/dagster/dagster_home
+      - ./data/warehouse:/app/data/warehouse
+    restart: unless-stopped
+
+  dagster-daemon:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    platform: linux/amd64
+    init: true
+    container_name: cse-dagster-daemon
+    command: ["dagster-daemon", "run", "-m", "src.orchestration.definitions"]
+    depends_on:
+      buckets-init:
+        condition: service_completed_successfully
+    environment:
+      BUCKETS_ROOT_USER: ${BUCKETS_ROOT_USER:?set BUCKETS_ROOT_USER in .env}
+      BUCKETS_ROOT_PASSWORD: ${BUCKETS_ROOT_PASSWORD:?set BUCKETS_ROOT_PASSWORD in .env}
+      BUCKETS_ENDPOINT: http://buckets:9000
+      DAGSTER_HOME: /opt/dagster/dagster_home
+    volumes:
+      - ./data/dagster_home:/opt/dagster/dagster_home
+      - ./data/warehouse:/app/data/warehouse
+    restart: unless-stopped

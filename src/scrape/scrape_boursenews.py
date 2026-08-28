@@ -360,7 +360,7 @@ def run(
     print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{NEWS_KEY}")
 
 
-if __name__ == "__main__":
+def main() -> None:
     SCRAPE_ALL = False
     MAX_NEW_ARTICLES = 100
     START_PAGE = 1
@@ -377,3 +377,7 @@ if __name__ == "__main__":
         listing_delay=LISTING_DELAY,
         article_delay=ARTICLE_DELAY,
     )
+
+
+if __name__ == "__main__":
+    main()

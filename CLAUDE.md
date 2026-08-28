@@ -12,11 +12,11 @@ not local files — see "Storage backend" below before touching any script.
 ## Setup & commands
 
 ```bash
-uv sync                 # install deps from pyproject.toml / uv.lock (Python >=3.12)
-docker compose up -d    # bring up the object store (required before running any scrape/extract/transform script)
-uv run pytest           # run the test suite (mocked S3/duckdb, no docker/network needed)
-uv run ruff check .     # lint
-uv run ruff format .    # format
+uv sync                       # install deps from pyproject.toml / uv.lock (Python >=3.12)
+docker compose up -d --build  # bring up the object store + Dagster (required before running any scrape/extract/transform script)
+uv run pytest                 # run the test suite (mocked S3/duckdb, no docker/network needed)
+uv run ruff check .           # lint
+uv run ruff format .          # format
 ```
 
 `tests/` mirrors `src/` (`tests/storage/`, `tests/extract/`, `tests/scrape/`, `tests/transform/`,
@@ -43,6 +43,10 @@ python -m src.transform.process_daily    # normalize daily prices -> cse_prices.
 python -m src.transform.process_financials # fundamentals + KPI ratios -> fundamentals.duckdb -> cse-ready
 ```
 
+Each of the above can still be run directly on the host as shown. They're also orchestrated by
+Dagster (`src/orchestration/`) as containerized, scheduled jobs — see "Orchestration" below and
+README.md for the full setup.
+
 Full step-by-step usage, bucket layout, and the `.env` variables the buckets container needs
 (`BUCKETS_ROOT_USER`, `BUCKETS_ROOT_PASSWORD`, `BUCKETS_ENDPOINT`) are documented in `README.md` —
 read it before changing anything storage-related.
@@ -50,7 +54,7 @@ read it before changing anything storage-related.
 ## Architecture
 
 The pipeline has four stages, each its own subpackage under `src/`, and each stage's DuckDB
-warehouse lives in a different bucket:
+warehouse lives in a different bucket, plus a fifth subpackage that orchestrates them:
 
 1. **`src/scrape/`** — fetches raw source material and uploads it as-is to `cse-scraped`
    (bulletin PDFs under `daily_bulletins/`; TradingView financials JSON under `tv_financials/`).
@@ -85,6 +89,15 @@ warehouse lives in a different bucket:
      row per `Symbol`, latest fiscal period only). Its market-based KPIs (P/E, P/S, EV/S, dividend
      yield, etc, computed in `process_market_data()`) read `cse_prices.duckdb`, so run
      `python -m src.transform.process_financials` after `process_daily.py`.
+5. **`src/orchestration/`** — Dagster wiring, not a pipeline stage of its own. `assets.py` has one
+   `@asset` per script, each just calling that script's `main()`; `deps=` on the asset encodes the
+   real dependency graph (`extract_daily` on `scrape_cse`, `process_daily` on `extract_daily`,
+   `process_financials` on both `process_daily` and `extract_financials`, `extract_financials` on
+   `scrape_financials`) — not the flat execution order the schedules happen to run in.
+   `definitions.py` groups those into `daily_pipeline` (the 7 daily assets) and
+   `monthly_pipeline` (`scrape_financials` → `extract_financials`), each on a
+   `ScheduleDefinition` in `Africa/Casablanca` time (18:00 daily, midnight on the 1st monthly),
+   both `DefaultScheduleStatus.RUNNING`.
 
 `src/constants.py` is the single source of truth for domain data everything else depends on:
 bucket names, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), the current
@@ -108,14 +121,30 @@ restarts/rebuilds. Three buckets, each versioned:
 | Bucket | Holds |
 |---|---|
 | `cse-scraped` | Raw bulletin PDFs and TradingView financials JSON (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles. |
-| `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated extraction from daily PDFs. |
+| `cse-extracted` | `daily_bulletins.duckdb` — structured-but-unvalidated extraction from daily PDFs; `tv_financials.duckdb` (`fact_financials_statements`, `fact_financials_dividends`) — parsed TradingView financials from `extract_financials.py`. |
 | `cse-ready` | `tv_ohlcv.duckdb`, `info.csv` (symbol manifest driving `scrape_tv.py`), `cse_prices.duckdb` (table `fact_ohlcv` — normalized daily prices from `process_daily.py`), `fundamentals.duckdb` (statement tables + `fact_kpis` from `process_financials.py`). |
 
-`data/` is gitignored entirely — `data/raw/`, `data/warehouse/`, `data/database/` are all local
-working state, not committed. A fresh clone needs `docker compose up -d` plus a real `.env` before
-any script will run; `pull_warehouse()` calls will otherwise start from an empty database rather
-than failing, so a missing `.env`/container is more likely to surface as "why is my data empty"
-than as an explicit error — check `.env` and `docker compose ps` first when debugging that.
+`data/` is gitignored entirely — `data/raw/`, `data/warehouse/`, `data/database/`,
+`data/dagster_home/` are all local working state, not committed. A fresh clone needs
+`docker compose up -d` plus a real `.env` before any script will run; `pull_warehouse()` calls
+will otherwise start from an empty database rather than failing, so a missing `.env`/container is
+more likely to surface as "why is my data empty" than as an explicit error — check `.env` and
+`docker compose ps` first when debugging that.
+
+### Orchestration
+
+`docker compose up -d --build` also brings up `dagster-webserver` (UI on `localhost:3000`) and
+`dagster-daemon` (evaluates the two schedules and actually launches runs — the webserver alone
+doesn't). Both build from the root `Dockerfile` (`python:3.12-slim` + `uv sync --no-dev` + Google
+Chrome stable + Xvfb), both depend on `buckets-init` finishing successfully, and both run their
+command wrapped in `xvfb-run -a` via the Dockerfile's `ENTRYPOINT` — Chrome runs headful under a
+virtual display, not with `--headless`, since headless Chrome fingerprints far more easily against
+Cloudflare (see `scrape_leboursier.py`'s note above). Both containers get `BUCKETS_ENDPOINT`
+overridden to `http://buckets:9000` in `docker-compose.yml` (`.env`'s `http://localhost:9000` only
+resolves for scripts run on the host) and share `DAGSTER_HOME=/opt/dagster/dagster_home`,
+bind-mounted to `./data/dagster_home` so schedule state and run history survive restarts, same as
+`./data/warehouse` is bind-mounted in so `pull_warehouse()`'s local-file cache behaves the same
+inside the container as on the host.
 
 ## Notebooks
 

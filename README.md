@@ -38,14 +38,19 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   ├── storage/
 │   │   ├── client.py              # boto3 S3 client from .env
 │   │   └── warehouse.py           # pull_warehouse()/push_warehouse() sync layer
-│   └── transform/
-│       ├── process_daily.py       # ProcessPrices — normalized OHLCV -> cse_prices.duckdb
-│       └── process_financials.py  # ProcessFinancials — fundamentals/KPIs -> fundamentals.duckdb
+│   ├── transform/
+│   │   ├── process_daily.py       # ProcessPrices — normalized OHLCV -> cse_prices.duckdb
+│   │   └── process_financials.py  # ProcessFinancials — fundamentals/KPIs -> fundamentals.duckdb
+│   └── orchestration/
+│       ├── assets.py       # one Dagster @asset per script, each calling that script's main()
+│       └── definitions.py  # daily_pipeline / monthly_pipeline jobs + schedules
 ├── tests/              # mirrors src/, mocked S3/HTTP — see CLAUDE.md's "Setup & commands"
 ├── .github/workflows/  # CI: lint + tests on push/PR to main
 ├── .env                # local secrets/config, gitignored — see .env.example
 ├── .env.example        # template for .env, committed
-├── docker-compose.yml  # brings up the object storage backend, see "Storage backend" below
+├── docker-compose.yml  # object storage + Dagster orchestration, see "Storage backend" / "Orchestration" below
+├── Dockerfile           # image for dagster-webserver/dagster-daemon — see "Orchestration" below
+├── .dockerignore        # keeps .venv/data/tests/etc out of the Docker build context
 ├── pyproject.toml      # dependencies and project metadata, managed with uv
 ├── requirements.txt    # plain pip-installable mirror of pyproject.toml's dependencies
 ├── CLAUDE.md           # guidance for Claude Code sessions working in this repo
@@ -57,6 +62,7 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 - `src/extract/` — parses raw PDFs/JSON with `pdfplumber`/`pandas` into typed DuckDB fact tables, idempotently (tracks what it's already ingested).
 - `src/storage/` — the S3 client (`client.py`) and pull/push-warehouse sync layer (`warehouse.py`) every extract/scrape/transform script depends on.
 - `src/transform/` — `ProcessPrices`/`ProcessFinancials` read a warehouse read-only, produce cleaned/joined DataFrames, and write their own derived warehouses back to `cse-ready`.
+- `src/orchestration/` — Dagster wiring; doesn't do any work itself, just calls each script's `main()` on a schedule. See "Orchestration" below.
 
 Full architecture notes (why each stage is shaped the way it is) live in `CLAUDE.md`.
 
@@ -120,10 +126,12 @@ BUCKETS_ENDPOINT=http://localhost:9000
 Then:
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-This starts two containers:
+`--build` is needed the first time (and after any code change) because two of the four services
+build a local image; `docker compose up -d` alone is fine once that image exists and nothing's
+changed. This starts four containers:
 
 - **`buckets`** (container `cse-buckets`) — the object store itself. S3 API on
   `http://localhost:9000`, admin console on `http://localhost:9001` (log in with the
@@ -131,6 +139,8 @@ This starts two containers:
 - **`buckets-init`** (container `cse-buckets-init`) — a one-shot job that waits for `buckets`
   to be healthy, then creates the buckets below (each with versioning enabled) and exits.
   Safe to re-run — existing buckets are skipped, not recreated.
+- **`dagster-webserver`** / **`dagster-daemon`** — orchestrate the pipeline scripts on a
+  schedule; both wait for `buckets-init` to finish. See "Orchestration" below.
 
 | Bucket | Holds |
 |---|---|
@@ -170,6 +180,68 @@ to back up (`rsync`, Time Machine, etc.) independently of Docker.
   the one name you actually set, regardless of what runs underneath.
 - `docker-compose.yml` pins `pgsty/silo` (not the older `pgsty/minio` image name) since that's
   the name receiving primary updates going forward.
+
+---
+
+## Orchestration
+
+The pipeline scripts under "Usage" below can be run by hand, but `docker compose up -d --build`
+also brings up [Dagster](https://dagster.io) to run them on a schedule, in Docker so the same
+setup works on macOS, Windows, and eventually a cloud server. Dagster UI:
+**http://localhost:3000** — the Deployment tab shows both schedules as `RUNNING`, and you can
+trigger any job manually from there.
+
+### What's scheduled
+
+Two jobs, both in `Africa/Casablanca` time, defined in `src/orchestration/definitions.py`:
+
+| Job | Schedule | Assets (execution order) |
+|---|---|---|
+| `daily_pipeline` | `0 18 * * *` — daily at 18:00 | `scrape_cse`, `scrape_tv`, `scrape_boursenews`, `scrape_leboursier`, `extract_daily`, `process_daily`, `process_financials` |
+| `monthly_pipeline` | `0 0 1 * *` — midnight on the 1st | `scrape_financials`, `extract_financials` |
+
+`src/orchestration/assets.py` has one `@asset` per script; each asset's body is just a call to
+that script's existing `main()` — no logic lives in the orchestration layer itself. The real
+dependency graph is encoded via each asset's `deps=`, not just execution order, so Dagster's
+lineage view reflects how the data actually flows:
+
+- `extract_daily` depends on `scrape_cse` (needs the PDFs it uploads).
+- `process_daily` depends on `extract_daily` (needs `daily_bulletins.duckdb`).
+- `extract_financials` depends on `scrape_financials` (needs the raw JSON it uploads).
+- `process_financials` depends on **both** `process_daily` (reads `cse_prices.duckdb` for its
+  market-based KPIs) and `extract_financials` (reads `tv_financials.duckdb` for the fundamentals
+  it reports on) — even though the latter only actually runs monthly. `scrape_tv`,
+  `scrape_boursenews`, and `scrape_leboursier` have no dependencies on each other or on anything
+  else, so Dagster runs them in parallel within `daily_pipeline`.
+
+### Containers
+
+Both `dagster-webserver` and `dagster-daemon` build from the root `Dockerfile`
+(`python:3.12-slim`, `uv sync --no-dev`, Google Chrome stable, Xvfb) and run their command wrapped
+in `xvfb-run -a` via the image's `ENTRYPOINT`. `dagster-webserver` only serves the UI and lets you
+trigger runs by hand; `dagster-daemon` is what actually evaluates the two schedules and launches
+runs — both need to be up for scheduled runs to happen.
+
+Chrome runs **headful**, under Xvfb's virtual display, not with `--headless` — headless Chrome
+fingerprints far more easily against anti-bot challenges, and `scrape_leboursier.py` already
+fights a Cloudflare JS challenge on medias24.com (see its section under "Usage" below). Xvfb +
+headful Chrome behaves like running the scripts on a real desktop, just without a visible window.
+
+Both containers:
+
+- Depend on `buckets-init` completing successfully, so the buckets exist before any script tries
+  to use them.
+- Get `BUCKETS_ENDPOINT` overridden to `http://buckets:9000` in `docker-compose.yml` —
+  `.env`'s `http://localhost:9000` only resolves for scripts run directly on the host, not from
+  inside another container; `.env` itself is untouched, and `BUCKETS_ROOT_USER`/
+  `BUCKETS_ROOT_PASSWORD` still come from there via the same `${...}` interpolation the `buckets`
+  service uses.
+- Share `DAGSTER_HOME=/opt/dagster/dagster_home`, bind-mounted to `./data/dagster_home` (same
+  bind-mount pattern as `./data/database` for `buckets`), so schedule state and run history
+  survive container restarts instead of resetting every time.
+- Bind-mount `./data/warehouse` the same way, so `pull_warehouse()`'s "skip the download if a
+  local `.duckdb` copy already exists" cache behaves consistently across restarts instead of
+  silently re-downloading everything each time the container is recreated.
 
 ---
 

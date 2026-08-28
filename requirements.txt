@@ -13,6 +13,8 @@ python-dotenv==1.2.3
 duckdb==1.5.5
 moto==5.2.3
 git+https://github.com/rongardF/tvdatafeed.git
+dagster==1.13.20
+dagster-webserver==1.13.20
 freezegun==1.5.5
 pytest==9.1.1
 pytest-cov==7.1.0
