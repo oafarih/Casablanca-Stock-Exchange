@@ -162,10 +162,12 @@ to back up (`rsync`, Time Machine, etc.) independently of Docker.
   no default endpoint** (unlike the setup's first version, which defaulted to
   `http://localhost:9000`). Any script that needs to read or write a bucket should import
   `get_client()` from there rather than building its own client.
-- Container env vars are still `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` — Silo kept MinIO's
-  env var names and S3 protocol unchanged, only the image/binary name changed.
-  `docker-compose.yml` maps `BUCKETS_ROOT_USER`/`BUCKETS_ROOT_PASSWORD` from `.env` onto those
-  internally.
+- Container env vars are `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` for both services in
+  `docker-compose.yml` — Silo kept MinIO's env var names and S3 protocol unchanged, only the
+  image/binary name changed, so `buckets` requires those names internally; `buckets-init` isn't
+  required to use them (it's a plain shell entrypoint calling `mc`), but is set up to match for
+  consistency. Both map from `BUCKETS_ROOT_USER`/`BUCKETS_ROOT_PASSWORD` in `.env`, which stays
+  the one name you actually set, regardless of what runs underneath.
 - `docker-compose.yml` pins `pgsty/silo` (not the older `pgsty/minio` image name) since that's
   the name receiving primary updates going forward.
 
