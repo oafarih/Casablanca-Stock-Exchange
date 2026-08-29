@@ -88,7 +88,7 @@ def insert_articles(con, articles: list[dict]) -> int:
     if not articles:
         return 0
     rows = [normalize_article_record(a) for a in articles]
-    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841 (referenced by name in the SQL string below)
+    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841
     before = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
     con.execute(
         f"INSERT INTO {ARTICLES_TABLE} SELECT * FROM df ON CONFLICT (url) DO NOTHING"
@@ -128,13 +128,6 @@ def setup_driver():
 
 
 def _load_listing_html(page_num: int) -> str | None:
-    """
-    Fetch one listing page's rendered HTML.
-
-    Cloudflare's JS challenge only resolves on the *first* navigation of a fresh browser
-    session — reusing one driver across multiple page loads gets the second navigation stuck
-    on the challenge indefinitely (verified). So each page load gets its own short-lived driver.
-    """
     url = LISTING_URL_TMPL.format(page=page_num)
     driver = None
     for attempt in range(3):
@@ -229,11 +222,6 @@ def fetch_listing_candidates(
     max_new: int | None,
     delay: float,
 ) -> list[dict]:
-    """
-    Walk listing pages [start_page, last_page], return listing rows whose URL is not in skip_urls.
-
-    If max_new is set, stop once that many candidates are queued (excluding skipped).
-    """
     candidates: list[dict] = []
     hi = last_page + 1
 
@@ -313,7 +301,6 @@ def parse_article(data: dict) -> dict:
 
 
 def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
-    """Single flat record: article fields + listing-index fields."""
     if not listing:
         return full
     out = dict(full)

@@ -68,8 +68,6 @@ class ProcessPrices:
     def get_tables(self, con, table: str) -> pd.DataFrame:
         return con.execute(f"SELECT * FROM {table}").df()
 
-    # ---------- loading / merging ----------
-
     def _merge_info(self) -> None:
         self.df_prices["Date"] = pd.to_datetime(self.df_prices["Date"])
         self.df_transactions["Date"] = pd.to_datetime(self.df_transactions["Date"])
@@ -138,8 +136,6 @@ class ProcessPrices:
                 "Price_Discoveries",
             ]
         ].sort_values("Date", ignore_index=True)
-
-    # ---------- bonus share detection & backdating ----------
 
     def _detect_bonus_share_events(self, df: pd.DataFrame) -> pd.DataFrame:
         df = df.sort_values(["Asset", "Date"]).reset_index(drop=True)
@@ -214,8 +210,6 @@ class ProcessPrices:
         bonus_events = self._detect_bonus_share_events(df)
         df = self._backdate_bonus_share_counts(df, bonus_events)
         return df, bonus_events
-
-    # ---------- corporate event detection & classification ----------
 
     def _detect_corporate_events(self, df: pd.DataFrame) -> pd.DataFrame:
         changes = (
@@ -307,8 +301,6 @@ class ProcessPrices:
         events = self._flag_transient_share_changes(df, events)
         return events
 
-    # ---------- normalization ----------
-
     def _build_split_adjusted_par_value(
         self, df: pd.DataFrame, events: pd.DataFrame
     ) -> pd.DataFrame:
@@ -389,8 +381,6 @@ class ProcessPrices:
 
         return df.drop(columns=["Number_of_Shares", "Current_Number_of_Shares"])
 
-    # ---------- derived metrics ----------
-
     def _compute_market_metrics(self, df: pd.DataFrame) -> pd.DataFrame:
         df["Market_Capitalization"] = df["Number_of_Shares"] * df["Close"]
         df["Turnover_Ratio"] = df["MAD"] / df["Market_Capitalization"]
@@ -425,8 +415,6 @@ class ProcessPrices:
         df["Pct_Change"] = df.groupby("Asset")["Close"].pct_change().fillna(0)
         return df
 
-    # ---------- orchestration ----------
-
     def get_ohlcv(self) -> pd.DataFrame:
         self._merge_info()
         df = self._merge_prices_and_transactions()
@@ -437,8 +425,6 @@ class ProcessPrices:
         df = self._normalize_by_number_of_shares(df, bonus_events)
         df = self._compute_spread_metrics(df)
         return df.sort_values(["Date", "Asset"], ignore_index=True)
-
-    # ---------- persistence ----------
 
     def save_ohlcv(self, df: pd.DataFrame) -> None:
         client = get_client()

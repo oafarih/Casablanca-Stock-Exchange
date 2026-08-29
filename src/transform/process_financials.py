@@ -113,8 +113,6 @@ class ProcessFinancials:
         finally:
             con.close()
 
-    # ---------- industry-specific column selection ----------
-
     def _select_by_industry(self, columns_by_industry: dict) -> pd.DataFrame:
         frames = [
             self.df.loc[
@@ -177,8 +175,6 @@ class ProcessFinancials:
 
         return statement, cash_operating, cash_investing, cash_financing
 
-    # ---------- market data ----------
-
     def _latest_period(self, df: pd.DataFrame) -> pd.DataFrame:
         return (
             df.sort_values(["Symbol", "fiscal_period"])
@@ -215,8 +211,6 @@ class ProcessFinancials:
         df = df.merge(dividends, on="Symbol", how="left")
 
         return df
-
-    # ---------- KPIs ----------
 
     def _sum_available(self, df: pd.DataFrame, cols: list) -> pd.Series:
         return df[cols].sum(axis=1, min_count=1)
@@ -428,8 +422,6 @@ class ProcessFinancials:
         )
         return self.balance_sheet[["Symbol", "fiscal_period"]].assign(equity_growth=kpi)
 
-    # ---------- market-based KPIs ----------
-
     def get_pe(self):
         kpi = self._clean_inf(
             self.market_data["Market_Capitalization"] / self.market_data["net_income"]
@@ -489,8 +481,6 @@ class ProcessFinancials:
         )
         return self.market_data[["Symbol", "fiscal_period"]].assign(dividend_payout=kpi)
 
-    # ---------- aggregated KPIs ----------
-
     def process_kpis(self) -> pd.DataFrame:
         kpi_frames = [
             self.get_oper_margin(),
@@ -526,8 +516,6 @@ class ProcessFinancials:
         df = df.loc[df["fiscal_period"] == latest_period]
         return df.drop(columns=["fiscal_period"])
 
-    # ---------- persistence ----------
-
     def save_fundamentals(self) -> None:
         tables = {
             FACT_INCOME_STATEMENT: self.income_statement,
@@ -556,7 +544,7 @@ class ProcessFinancials:
             )
         )
         try:
-            for table, df in tables.items():  # noqa: PERF102 (df referenced by name in the SQL string below)
+            for table, df in tables.items():  # noqa: PERF102
                 con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
         finally:
             con.close()

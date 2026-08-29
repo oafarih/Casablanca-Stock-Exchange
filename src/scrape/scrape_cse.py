@@ -79,9 +79,7 @@ def main():
     client = get_client()
     session = requests.Session()
 
-    start_date = date.today().replace(day=20) - relativedelta(
-        months=1
-    )  # date(2016, 8, 1)
+    start_date = date.today().replace(day=20) - relativedelta(months=1)
 
     scrape_daily(start_date=start_date, client=client, session=session)
 

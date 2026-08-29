@@ -32,7 +32,6 @@ def get_client():
 
 
 def object_exists(client, bucket: str, key: str) -> bool:
-    """True if `key` already exists in `bucket`. Used to skip re-uploading."""
     try:
         client.head_object(Bucket=bucket, Key=key)
         return True

@@ -74,7 +74,7 @@ def insert_articles(con, articles: list[dict]) -> int:
     if not articles:
         return 0
     rows = [normalize_article_record(a) for a in articles]
-    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841 (referenced by name in the SQL string below)
+    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841
     before = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
     con.execute(
         f"INSERT INTO {ARTICLES_TABLE} SELECT * FROM df ON CONFLICT (url) DO NOTHING"
@@ -225,7 +225,6 @@ def parse_article(html: str, url: str) -> dict:
 
 
 def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
-    """Single flat record: article page fields + listing-index fields."""
     if not listing:
         return full
     out = dict(full)
@@ -245,11 +244,6 @@ def fetch_listing_candidates(
     max_new: int | None,
     delay: float,
 ) -> list[dict]:
-    """
-    Walk listing pages [start_page, last_page], return listing rows whose URL is not in skip_urls.
-
-    If max_new is set, stop once that many candidates are queued (excluding skipped).
-    """
     candidates: list[dict] = []
     hi = last_page + 1
 
