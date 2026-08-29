@@ -60,24 +60,32 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    (bulletin PDFs under `daily_bulletins/`; TradingView financials JSON under `tv_financials/`).
    The exception is the news scrapers, `scrape_boursenews.py` and `scrape_leboursier.py`, which
    parse listing/article pages inline and store the result directly as a DuckDB warehouse
-   (`boursenews.duckdb` / `leboursier.duckdb`, table `articles`) under `news/`, since there's no
-   separate raw-then-extract step for scraped HTML. medias24.com (leboursier) sits behind a
-   Cloudflare JS challenge that blocks plain `requests`, so that one uses a short-lived
-   Selenium/Chrome session per listing page plus the WordPress REST API (not Cloudflare-gated)
-   for article bodies — see the "News scraping" sections in README.md for why.
+   (`boursenews.duckdb` / `leboursier.duckdb`, table `articles` plus an `_ingested_articles`
+   tracking table) under `news/`, since there's no separate raw-then-extract step for scraped
+   HTML. medias24.com (leboursier) sits behind a Cloudflare JS challenge that blocks plain
+   `requests`, so that one uses a short-lived Selenium/Chrome session per listing page plus the
+   WordPress REST API (not Cloudflare-gated) for article bodies — see the "News scraping"
+   sections in README.md for why. `scrape_cse.py` and `scrape_financials.py` have no DuckDB
+   warehouse at all and dedup purely via `object_exists()`/re-upload; `scrape_tv.py` dedups
+   incrementally per `(Symbol, Date)` directly against its own fact tables — none of the three
+   use the `_ingested_*` pattern.
 2. **`src/extract/`** — parses raw files (`pdfplumber` for PDFs, `json`/`pandas` for TradingView
    dumps) into typed DuckDB fact tables. Idempotent: each extractor tracks what it has already
    ingested in an `_ingested_*` table (`_ingested_daily` for `extract_daily.py`,
    `_ingested_financials` for `extract_financials.py`), via the shared `ensure_ingested_table`/
    `already_ingested`/`mark_ingested` helpers in `src/storage/warehouse.py`, and only processes
-   new source files per run.
+   new source files per run. The two news scrapers under `src/scrape/` use the same three helpers
+   for an `_ingested_articles` table, alongside (not instead of) their `articles.url` PRIMARY KEY
+   dedup — see point 1 above.
 3. **`src/storage/`** — the sync layer everything else depends on:
    - `client.py`: `get_client()` builds the boto3 S3 client from `.env`; import this rather than
      constructing a client anywhere else.
    - `warehouse.py`: `pull_warehouse()`/`push_warehouse()` — DuckDB is embedded/single-writer, so
      the pattern is "download the whole `.duckdb` file locally, work on it, upload it back",
      not a live connection to the bucket. Every extract/transform script starts with
-     `pull_warehouse()` and, if it added rows, ends with `push_warehouse()`.
+     `pull_warehouse()` and, if it added rows, ends with `push_warehouse()`. `warehouse.py` also
+     has the generic `ensure_ingested_table`/`already_ingested`/`mark_ingested` helpers described
+     in point 2.
 4. **`src/transform/`** — classes (`ProcessPrices` in `process_daily.py`, `ProcessFinancials` in
    `process_financials.py`) that pull a warehouse read-only and produce cleaned/joined pandas
    DataFrames (splits, bonus shares, market-cap dominance, KPI ratios, etc) for use from
@@ -114,6 +122,15 @@ keyed by industry (`Banking`, `Insurance`, `Real_Estate`, `Other`, from `SYMBOLS
 TradingView's financial line items differ by industry template — `ProcessFinancials` selects the
 right column set per symbol based on this mapping.
 
+Every script under `src/scrape`, `src/extract`, and `src/transform` also defines its own
+warehouse name, DuckDB table/dataframe names, and object-storage bucket keys as top-of-file
+constants — a plain constant for a static string (e.g. `FACT_ASSET_OHLC = "fact_asset_ohlc"`),
+or a top-level `lambda` for a key that needs an argument (e.g. `DAILY_BULLETIN_KEY = lambda
+date_str: f"daily_bulletins/{date_str}_daily_report.pdf"` in `scrape_cse.py`). This is separate
+from `src/constants.py`'s project-wide domain data above — these are per-script literals, kept
+local to the file that owns that name, so no table name or bucket key is ever typed as a literal
+string more than once within the same script.
+
 ### Storage backend
 
 Object storage (Silo, an actively-maintained MinIO fork, via `pgsty/silo` — see README for why
@@ -147,6 +164,25 @@ resolves for scripts run on the host) and share `DAGSTER_HOME=/opt/dagster/dagst
 bind-mounted to `./data/dagster_home` so schedule state and run history survive restarts, same as
 `./data/warehouse` is bind-mounted in so `pull_warehouse()`'s local-file cache behaves the same
 inside the container as on the host.
+
+### Logging
+
+Every script under `src/scrape`, `src/extract`, and `src/transform` calls
+`setup_logging("<script_name>")` from `src/logging_config.py` as the first line of its `main()`,
+and declares `logger = logging.getLogger(__name__)` at module level — stdlib `logging` only, no
+new dependency. `setup_logging` is idempotent (checks whether the root logger already has
+handlers before adding more), since Dagster can reuse the same process across assets and calling
+it twice must not duplicate log lines. It configures two handlers on the root logger:
+
+- A console `StreamHandler` at `INFO`, or the level named by the `LOG_LEVEL` env var if set
+  (e.g. `LOG_LEVEL=DEBUG`).
+- A `RotatingFileHandler` at `DEBUG`, writing to `logs/<script_name>.log` (5MB × 3 backups).
+  `logs/` is gitignored, same as `data/`.
+
+It also pins `boto3`/`botocore`/`s3transfer`/`urllib3`/`pdfminer`/`selenium`/`webdriver_manager`
+to `WARNING`, so those libraries' own DEBUG-level chatter (very verbose for `pdfminer` in
+particular, via `pdfplumber` during `extract_daily.py`'s PDF parsing) doesn't crowd out the
+application's own log lines in the rotating file.
 
 ## Notebooks
 

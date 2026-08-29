@@ -26,6 +26,7 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 .
 ├── src/
 │   ├── constants.py            # domain data shared across every stage — see below
+│   ├── logging_config.py       # setup_logging() — console + rotating file handler, see "Logging"
 │   ├── scrape/
 │   │   ├── scrape_cse.py          # downloads daily bulletin PDFs
 │   │   ├── scrape_financials.py   # Selenium/TradingView financials JSON
@@ -57,9 +58,10 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 └── README.md           # this file
 ```
 
-- `src/constants.py` — bucket names, official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against, and the industry-keyed financial statement column mappings `ProcessFinancials` selects from.
+- `src/constants.py` — bucket names, official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against, and the industry-keyed financial statement column mappings `ProcessFinancials` selects from. Each script under `scrape/`/`extract/`/`transform/` additionally defines its *own* warehouse-name/table-name/bucket-key constants at the top of the file — see "Logging" below for the parallel `setup_logging()` convention.
+- `src/logging_config.py` — `setup_logging(name)`, called as the first line of every script's `main()`. See "Logging" below.
 - `src/scrape/` — fetches raw source material and uploads it as-is to `cse-scraped`, except the two news scrapers, which parse listing/article pages inline and store the result directly as a DuckDB warehouse (no separate extract step for scraped HTML).
-- `src/extract/` — parses raw PDFs/JSON with `pdfplumber`/`pandas` into typed DuckDB fact tables, idempotently (tracks what it's already ingested).
+- `src/extract/` — parses raw PDFs/JSON with `pdfplumber`/`pandas` into typed DuckDB fact tables, idempotently (tracks what it's already ingested in an `_ingested_*` table via the shared helpers in `src/storage/warehouse.py`).
 - `src/storage/` — the S3 client (`client.py`) and pull/push-warehouse sync layer (`warehouse.py`) every extract/scrape/transform script depends on.
 - `src/transform/` — `ProcessPrices`/`ProcessFinancials` read a warehouse read-only, produce cleaned/joined DataFrames, and write their own derived warehouses back to `cse-ready`.
 - `src/orchestration/` — Dagster wiring; doesn't do any work itself, just calls each script's `main()` on a schedule. See "Orchestration" below.
@@ -245,6 +247,44 @@ Both containers:
 
 ---
 
+## Logging
+
+Every pipeline script logs through the stdlib `logging` module, configured once by
+`setup_logging("<script_name>")` in `src/logging_config.py` — no new dependency. Each script
+calls it as the first line of its `main()`:
+
+```python
+def main() -> None:
+    setup_logging("scrape_cse")
+    ...
+```
+
+This sets up two handlers on the root logger:
+
+| Handler | Level | Destination |
+|---|---|---|
+| Console (`StreamHandler`) | `INFO`, or the `LOG_LEVEL` env var if set | stdout |
+| Rotating file (`RotatingFileHandler`) | `DEBUG` always | `logs/<script_name>.log` — 5MB per file, 3 backups kept |
+
+`logs/` is gitignored, the same as `data/`. Want to see the `logger.debug(...)` calls a script
+makes (e.g. `scrape_cse.py`'s "Already exists"/"Doesn't exist" per-date skip messages, normally
+invisible on the console) without digging through the rotating file?
+
+```bash
+LOG_LEVEL=DEBUG python -m src.scrape.scrape_cse
+```
+
+`setup_logging` is idempotent — it checks whether the root logger already has handlers before
+adding more, so calling it twice in the same process (Dagster can reuse a process across assets)
+never duplicates log lines; whichever script's `main()` runs first in a given process is the one
+whose name becomes the log file for the rest of that process's lifetime. It also raises
+`boto3`/`botocore`/`s3transfer`/`urllib3`/`pdfminer`/`selenium`/`webdriver_manager` to `WARNING`,
+since those libraries' own `DEBUG` output (`pdfminer` especially, via `pdfplumber` during
+`extract_daily.py`'s PDF parsing) would otherwise fill the rotating file with third-party noise
+before the application's own lines ever get there.
+
+---
+
 ## Usage
 
 ### 1. Download official PDFs (`src/scrape/scrape_cse.py`)
@@ -347,8 +387,9 @@ warehouse synced with `cse-extracted`:
 
 1. Downloads `cse-extracted/tv_financials.duckdb` to `data/warehouse/` if no local copy exists
    yet.
-2. Lists every symbol under `cse-scraped/tv_financials/`, and skips any already present in the
-   warehouse's `fact_financials_statements` table.
+2. Lists every symbol under `cse-scraped/tv_financials/`, and skips any already recorded in the
+   warehouse's `_ingested_financials` tracking table (same `ensure_ingested_table`/
+   `already_ingested`/`mark_ingested` helpers `extract_daily.py` uses for `_ingested_daily`).
 3. For each new symbol: scans the captured WebSocket messages for the one block whose fiscal-year
    history includes every line item extract_financials.py needs (revenue, operating/net income,
    balance sheet totals, cash flow activities, free cash flow — see `TARGET_COLS` in the script),
@@ -376,7 +417,10 @@ Scrapes boursenews.ma's "marchés" article listing pages. Each run:
 4. Fetches the full text for each new URL and inserts one row per article into `articles`
    (`url` is the primary key — a URL that somehow fetches twice in the same run is deduplicated
    with `ON CONFLICT ... DO NOTHING`). A failed fetch is still inserted, with `error` set and
-   the article-body fields left `NULL`, so it doesn't silently disappear.
+   the article-body fields left `NULL`, so it doesn't silently disappear. Every fetched URL
+   (successful or not) is also recorded in an `_ingested_articles` tracking table via the same
+   `ensure_ingested_table`/`mark_ingested` helpers the extractors use — a second, standardized
+   record of what's been attempted, alongside (not instead of) the `articles.url` dedup above.
 5. Uploads `boursenews.duckdb` back to `cse-scraped/news/`.
 
 ### 7. News scraping (`src/scrape/scrape_leboursier.py`)
@@ -399,8 +443,9 @@ python -m src.scrape.scrape_leboursier
 ```
 
 Same overall flow as `scrape_boursenews.py` (pull `cse-scraped/news/leboursier.duckdb`, read
-existing URLs, walk listing pages collecting new ones, fetch+insert, push back), with an
-`articles` table shaped for what this source actually exposes: `post_id`, `category`, `excerpt`,
+existing URLs, walk listing pages collecting new ones, fetch+insert into `articles` plus
+`_ingested_articles`, push back), with an `articles` table shaped for what this source actually
+exposes: `post_id`, `category`, `excerpt`,
 `body`, `image_url`, `tags` (from the REST API), plus `title_listing`/`date_listing`/
 `excerpt_listing` captured from the listing card. There were **465 listing pages** (~13
 articles/page, so roughly 6,000 articles) at the time this was written — set `SCRAPE_ALL = True`
