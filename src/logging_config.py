@@ -1,13 +1,15 @@
 import logging
 import os
-from logging.handlers import RotatingFileHandler
+from datetime import datetime
+from pathlib import Path
 
 from src.constants import ROOT_PATH
 
 LOG_LEVEL_ENV_VAR = "LOG_LEVEL"
 LOG_DIR = ROOT_PATH / "logs"
-MAX_BYTES = 5 * 1024 * 1024
-BACKUP_COUNT = 3
+LOG_FILENAME_FORMAT = "log_%Y-%m-%d_%H-%M.log"
+LOG_FILENAME_GLOB = "log_*.log"
+DEFAULT_MAX_LOG_FILES = 10
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 NOISY_LOGGERS = (
     "boto3",
@@ -20,7 +22,14 @@ NOISY_LOGGERS = (
 )
 
 
-def setup_logging(name: str) -> None:
+def _prune_old_log_files(script_log_dir: Path, max_files: int) -> None:
+    existing = sorted(script_log_dir.glob(LOG_FILENAME_GLOB))
+    excess = len(existing) - max_files + 1
+    for stale_file in existing[:excess]:
+        stale_file.unlink()
+
+
+def setup_logging(name: str, max_files: int = DEFAULT_MAX_LOG_FILES) -> None:
     root_logger = logging.getLogger()
     if root_logger.handlers:
         return
@@ -36,10 +45,12 @@ def setup_logging(name: str) -> None:
     console_handler.setFormatter(formatter)
     root_logger.addHandler(console_handler)
 
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    file_handler = RotatingFileHandler(
-        LOG_DIR / f"{name}.log", maxBytes=MAX_BYTES, backupCount=BACKUP_COUNT
-    )
+    script_log_dir = LOG_DIR / name
+    script_log_dir.mkdir(parents=True, exist_ok=True)
+    _prune_old_log_files(script_log_dir, max_files)
+
+    log_file = script_log_dir / datetime.now().strftime(LOG_FILENAME_FORMAT)  # noqa: DTZ005
+    file_handler = logging.FileHandler(log_file)
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)

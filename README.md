@@ -264,11 +264,17 @@ This sets up two handlers on the root logger:
 | Handler | Level | Destination |
 |---|---|---|
 | Console (`StreamHandler`) | `INFO`, or the `LOG_LEVEL` env var if set | stdout |
-| Rotating file (`RotatingFileHandler`) | `DEBUG` always | `logs/<script_name>.log` — 5MB per file, 3 backups kept |
+| File (`FileHandler`) | `DEBUG` always | `logs/<script_name>/log_<yyyy-mm-dd_HH-MM>.log` — one new file per run |
+
+Each run gets its own file (named after the date/hour/minute it started), rather than every run
+appending to one shared file — no more digging through a single log to find where one execution
+ended and the next began. `setup_logging`'s second parameter, `max_files` (default 10), caps how
+many log files pile up per script: once a script's `logs/<script_name>/` folder is at the cap,
+starting a new run deletes that folder's oldest file first.
 
 `logs/` is gitignored, the same as `data/`. Want to see the `logger.debug(...)` calls a script
 makes (e.g. `scrape_cse.py`'s "Already exists"/"Doesn't exist" per-date skip messages, normally
-invisible on the console) without digging through the rotating file?
+invisible on the console) without digging through the file?
 
 ```bash
 LOG_LEVEL=DEBUG python -m src.scrape.scrape_cse

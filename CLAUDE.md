@@ -176,8 +176,11 @@ it twice must not duplicate log lines. It configures two handlers on the root lo
 
 - A console `StreamHandler` at `INFO`, or the level named by the `LOG_LEVEL` env var if set
   (e.g. `LOG_LEVEL=DEBUG`).
-- A `RotatingFileHandler` at `DEBUG`, writing to `logs/<script_name>.log` (5MB × 3 backups).
-  `logs/` is gitignored, same as `data/`.
+- A `FileHandler` at `DEBUG`, writing to its own timestamped file per run —
+  `logs/<script_name>/log_<yyyy-mm-dd_HH-MM>.log` — so two runs never share a file the way a
+  single rotated file would. `logs/` is gitignored, same as `data/`. `setup_logging`'s second
+  parameter, `max_files` (default 10), caps how many log files each script's subfolder keeps;
+  once a subfolder is at the cap, the oldest file is deleted to make room for the new one.
 
 It also pins `boto3`/`botocore`/`s3transfer`/`urllib3`/`pdfminer`/`selenium`/`webdriver_manager`
 to `WARNING`, so those libraries' own DEBUG-level chatter (very verbose for `pdfminer` in
