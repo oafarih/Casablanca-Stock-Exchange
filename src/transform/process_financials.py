@@ -1,3 +1,5 @@
+import logging
+
 import duckdb
 import numpy as np
 import pandas as pd
@@ -11,17 +13,44 @@ from src.constants import (
     ROOT_PATH,
     SYMBOLS_INDUSTRY,
 )
+from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
+
+TV_FINANCIALS_WAREHOUSE_NAME = "tv_financials"
+PRICES_WAREHOUSE_NAME = "cse_prices"
+FUNDAMENTALS_WAREHOUSE_NAME = "fundamentals"
+FACT_FINANCIALS_STATEMENTS = "fact_financials_statements"
+FACT_FINANCIALS_DIVIDENDS = "fact_financials_dividends"
+FACT_OHLCV = "fact_ohlcv"
+FACT_INCOME_STATEMENT = "fact_income_statement"
+FACT_INCOME_STATEMENT_TOTAL_REVENUE = "fact_income_statement_total_revenue"
+FACT_INCOME_STATEMENT_OPER_INCOME = "fact_income_statement_oper_income"
+FACT_INCOME_STATEMENT_NET_INCOME = "fact_income_statement_net_income"
+FACT_BALANCE_SHEET = "fact_balance_sheet"
+FACT_BALANCE_SHEET_TOTAL_ASSETS = "fact_balance_sheet_total_assets"
+FACT_BALANCE_SHEET_TOTAL_LIABILITIES = "fact_balance_sheet_total_liabilities"
+FACT_BALANCE_SHEET_TOTAL_EQUITY = "fact_balance_sheet_total_equity"
+FACT_CASH_FLOW_STATEMENT = "fact_cash_flow_statement"
+FACT_CASH_FLOW_STATEMENT_CASH_OPERATING = "fact_cash_flow_statement_cash_operating"
+FACT_CASH_FLOW_STATEMENT_CASH_INVESTING = "fact_cash_flow_statement_cash_investing"
+FACT_CASH_FLOW_STATEMENT_CASH_FINANCING = "fact_cash_flow_statement_cash_financing"
+FACT_KPIS = "fact_kpis"
+
+logger = logging.getLogger(__name__)
 
 
 class ProcessFinancials:
     def __init__(self) -> None:
-        WAREHOUSE_NAME = "tv_financials"
         client = get_client()
-        pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
+        pull_warehouse(client, TV_FINANCIALS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
         con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb"),
+            str(
+                ROOT_PATH
+                / "data"
+                / "warehouse"
+                / f"{TV_FINANCIALS_WAREHOUSE_NAME}.duckdb"
+            ),
             read_only=True,
         )
         try:
@@ -56,7 +85,7 @@ class ProcessFinancials:
 
     def get_financials(self, con) -> pd.DataFrame:
         long_df = con.execute(
-            "SELECT Symbol, fiscal_period, metric, value FROM fact_financials_statements"
+            f"SELECT Symbol, fiscal_period, metric, value FROM {FACT_FINANCIALS_STATEMENTS}"
         ).df()
         wide = long_df.pivot(
             index=["Symbol", "fiscal_period"], columns="metric", values="value"
@@ -67,11 +96,10 @@ class ProcessFinancials:
     def get_dividends(self, con) -> pd.DataFrame:
         return con.execute(
             "SELECT Symbol, dividend_ex_date, dividend_payment_date, dividend_type, dividend_amount "
-            "FROM fact_financials_dividends ORDER BY Symbol, dividend_ex_date"
+            f"FROM {FACT_FINANCIALS_DIVIDENDS} ORDER BY Symbol, dividend_ex_date"
         ).df()
 
     def get_prices(self) -> pd.DataFrame:
-        PRICES_WAREHOUSE_NAME = "cse_prices"
         client = get_client()
         pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
         con = duckdb.connect(
@@ -80,7 +108,7 @@ class ProcessFinancials:
         )
         try:
             return con.execute(
-                "SELECT * FROM fact_ohlcv WHERE Date = (SELECT MAX(Date) FROM fact_ohlcv)"
+                f"SELECT * FROM {FACT_OHLCV} WHERE Date = (SELECT MAX(Date) FROM {FACT_OHLCV})"
             ).df()
         finally:
             con.close()
@@ -501,37 +529,42 @@ class ProcessFinancials:
     # ---------- persistence ----------
 
     def save_fundamentals(self) -> None:
-        WAREHOUSE_NAME = "fundamentals"
         tables = {
-            "fact_income_statement": self.income_statement,
-            "fact_income_statement_total_revenue": self.total_revenue,
-            "fact_income_statement_oper_income": self.oper_income,
-            "fact_income_statement_net_income": self.net_income,
-            "fact_balance_sheet": self.balance_sheet,
-            "fact_balance_sheet_total_assets": self.total_assets,
-            "fact_balance_sheet_total_liabilities": self.total_liabilities,
-            "fact_balance_sheet_total_equity": self.total_equity,
-            "fact_cash_flow_statement": self.cash_flow_statement,
-            "fact_cash_flow_statement_cash_operating": self.cash_operating,
-            "fact_cash_flow_statement_cash_investing": self.cash_investing,
-            "fact_cash_flow_statement_cash_financing": self.cash_financing,
-            "fact_kpis": self.kpis,
+            FACT_INCOME_STATEMENT: self.income_statement,
+            FACT_INCOME_STATEMENT_TOTAL_REVENUE: self.total_revenue,
+            FACT_INCOME_STATEMENT_OPER_INCOME: self.oper_income,
+            FACT_INCOME_STATEMENT_NET_INCOME: self.net_income,
+            FACT_BALANCE_SHEET: self.balance_sheet,
+            FACT_BALANCE_SHEET_TOTAL_ASSETS: self.total_assets,
+            FACT_BALANCE_SHEET_TOTAL_LIABILITIES: self.total_liabilities,
+            FACT_BALANCE_SHEET_TOTAL_EQUITY: self.total_equity,
+            FACT_CASH_FLOW_STATEMENT: self.cash_flow_statement,
+            FACT_CASH_FLOW_STATEMENT_CASH_OPERATING: self.cash_operating,
+            FACT_CASH_FLOW_STATEMENT_CASH_INVESTING: self.cash_investing,
+            FACT_CASH_FLOW_STATEMENT_CASH_FINANCING: self.cash_financing,
+            FACT_KPIS: self.kpis,
         }
 
         client = get_client()
-        pull_warehouse(client, WAREHOUSE_NAME, BUCKET_READY)
+        pull_warehouse(client, FUNDAMENTALS_WAREHOUSE_NAME, BUCKET_READY)
         con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
+            str(
+                ROOT_PATH
+                / "data"
+                / "warehouse"
+                / f"{FUNDAMENTALS_WAREHOUSE_NAME}.duckdb"
+            )
         )
         try:
             for table, df in tables.items():  # noqa: PERF102 (df referenced by name in the SQL string below)
                 con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
         finally:
             con.close()
-        push_warehouse(client, WAREHOUSE_NAME, BUCKET_READY)
+        push_warehouse(client, FUNDAMENTALS_WAREHOUSE_NAME, BUCKET_READY)
 
 
 def main() -> None:
+    setup_logging("process_financials")
     processor = ProcessFinancials()
     processor.save_fundamentals()
 
