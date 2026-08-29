@@ -503,15 +503,13 @@ with:
 Replace:
 
 ```python
-    con.execute("INSERT INTO fact_asset_ohlc SELECT * FROM df_asset_ohlc")
-    con.execute(
-        "INSERT INTO fact_asset_transactions SELECT * FROM df_asset_transactions"
-    )
-    con.execute("INSERT INTO fact_index_close SELECT * FROM df_index_close")
-    con.execute(
-        "INSERT INTO _ingested_daily (source_key, report_date) VALUES (?, ?)",
-        [key, date.date()],
-    )
+con.execute("INSERT INTO fact_asset_ohlc SELECT * FROM df_asset_ohlc")
+con.execute("INSERT INTO fact_asset_transactions SELECT * FROM df_asset_transactions")
+con.execute("INSERT INTO fact_index_close SELECT * FROM df_index_close")
+con.execute(
+    "INSERT INTO _ingested_daily (source_key, report_date) VALUES (?, ?)",
+    [key, date.date()],
+)
 ```
 
 with:
@@ -534,7 +532,9 @@ def main() -> None:
     client = get_client()
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
-    con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb"))
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
+    )
     ensure_tables(con)
 
     keys = list_daily_pdf_keys(client)
@@ -568,7 +568,9 @@ def main() -> None:
     client = get_client()
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
-    con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb"))
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
+    )
     ensure_tables(con)
 
     keys = list_daily_pdf_keys(client)
@@ -839,7 +841,9 @@ def main() -> None:
                 logger.info(f"Extracted {symbol}")
                 extracted += 1
             else:
-                logger.warning(f"{symbol}: no matching financial_data block found, skipped.")
+                logger.warning(
+                    f"{symbol}: no matching financial_data block found, skipped."
+                )
         except Exception:
             logger.exception(f"Failed to extract {symbol}")
 
@@ -1441,9 +1445,11 @@ Replace:
 with:
 
 ```python
-    if df is None or df.empty:
-        logger.warning(f"Failed to retrieve data for {symbol} after several retries. Skipping.")
-        return False
+if df is None or df.empty:
+    logger.warning(
+        f"Failed to retrieve data for {symbol} after several retries. Skipping."
+    )
+    return False
 ```
 
 - [ ] **Step 4: Convert `main()` to logging**
@@ -1852,52 +1858,54 @@ Replace:
 with:
 
 ```python
-    pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
-    con = duckdb.connect(
-        str(ROOT_PATH / "data" / "warehouse" / f"{NEWS_WAREHOUSE_NAME}.duckdb")
-    )
-    ensure_articles_table(con)
+pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
+con = duckdb.connect(
+    str(ROOT_PATH / "data" / "warehouse" / f"{NEWS_WAREHOUSE_NAME}.duckdb")
+)
+ensure_articles_table(con)
 
-    have = existing_urls(con)
-    session = requests.Session()
+have = existing_urls(con)
+session = requests.Session()
 
-    logger.info(f"{len(have)} article(s) already ingested.")
+logger.info(f"{len(have)} article(s) already ingested.")
 
-    last_page = end_page
-    if scrape_all_pages or last_page is None:
-        logger.info("Detecting pagination …")
-        last_page = get_total_pages(session)
-        logger.info(f"Last listing page: {last_page}")
+last_page = end_page
+if scrape_all_pages or last_page is None:
+    logger.info("Detecting pagination …")
+    last_page = get_total_pages(session)
+    logger.info(f"Last listing page: {last_page}")
 
-    assert last_page is not None
+assert last_page is not None
 
-    max_queue = None if scrape_all_pages else max_new_articles
-    listings = fetch_listing_candidates(
-        session,
-        start_page=start_page,
-        last_page=last_page,
-        skip_urls=have,
-        max_new=max_queue,
-        delay=listing_delay,
-    )
+max_queue = None if scrape_all_pages else max_new_articles
+listings = fetch_listing_candidates(
+    session,
+    start_page=start_page,
+    last_page=last_page,
+    skip_urls=have,
+    max_new=max_queue,
+    delay=listing_delay,
+)
 
-    if not listings:
-        logger.info("No new articles to fetch (all URLs on listing run were already saved).")
-        con.close()
-        return
-
-    logger.info(f"Fetching full text for {len(listings)} new article(s) …")
-    fetched = scrape_full_for_listings(session, listings, delay=article_delay)
-    inserted = insert_articles(con, fetched)
-    for row in fetched:
-        mark_ingested(con, INGESTED_ARTICLES_TABLE, normalize_url(row["url"]))
-    con.close()
-
-    push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
+if not listings:
     logger.info(
-        f"Inserted {inserted} new article(s), marked {len(fetched)} as ingested "
-        f"-> {BUCKET_SCRAPED}/{NEWS_KEY}"
+        "No new articles to fetch (all URLs on listing run were already saved)."
     )
+    con.close()
+    return
+
+logger.info(f"Fetching full text for {len(listings)} new article(s) …")
+fetched = scrape_full_for_listings(session, listings, delay=article_delay)
+inserted = insert_articles(con, fetched)
+for row in fetched:
+    mark_ingested(con, INGESTED_ARTICLES_TABLE, normalize_url(row["url"]))
+con.close()
+
+push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
+logger.info(
+    f"Inserted {inserted} new article(s), marked {len(fetched)} as ingested "
+    f"-> {BUCKET_SCRAPED}/{NEWS_KEY}"
+)
 ```
 
 - [ ] **Step 7: Add `setup_logging` to `main()`**
@@ -2260,44 +2268,46 @@ Replace:
 with:
 
 ```python
-    for i, row in enumerate(listings, start=1):
-        url = row["url"]
-        post_id = extract_post_id(url)
+for i, row in enumerate(listings, start=1):
+    url = row["url"]
+    post_id = extract_post_id(url)
 
-        if post_id is None:
-            logger.warning(f"[article {i}/{total}] {url}: could not extract post id from URL")
-            err = merge_listing_into_article(
-                {"url": url, "error": "could not extract post id from URL"}, row
-            )
-            results.append(err)
-            if i < total:
-                time.sleep(delay)
-            continue
-
-        try:
-            r = session.get(
-                REST_URL_TMPL.format(id=post_id), headers=HEADERS_MEDIAS24, timeout=15
-            )
-            r.raise_for_status()
-            data = r.json()
-        except (requests.RequestException, ValueError) as exc:
-            logger.exception(f"[article {i}/{total}] {url} failed")
-            err = merge_listing_into_article({"url": url, "error": str(exc)}, row)
-            results.append(err)
-            if i < total:
-                time.sleep(delay)
-            continue
-
-        article = parse_article(data)
-        merged = merge_listing_into_article(article, row)
-        results.append(merged)
-        preview = article["title"][:60] if article.get("title") else "(no title)"
-        logger.debug(f"[article {i}/{total}] {url}: OK [{preview}]")
-
+    if post_id is None:
+        logger.warning(
+            f"[article {i}/{total}] {url}: could not extract post id from URL"
+        )
+        err = merge_listing_into_article(
+            {"url": url, "error": "could not extract post id from URL"}, row
+        )
+        results.append(err)
         if i < total:
             time.sleep(delay)
+        continue
 
-    return results
+    try:
+        r = session.get(
+            REST_URL_TMPL.format(id=post_id), headers=HEADERS_MEDIAS24, timeout=15
+        )
+        r.raise_for_status()
+        data = r.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.exception(f"[article {i}/{total}] {url} failed")
+        err = merge_listing_into_article({"url": url, "error": str(exc)}, row)
+        results.append(err)
+        if i < total:
+            time.sleep(delay)
+        continue
+
+    article = parse_article(data)
+    merged = merge_listing_into_article(article, row)
+    results.append(merged)
+    preview = article["title"][:60] if article.get("title") else "(no title)"
+    logger.debug(f"[article {i}/{total}] {url}: OK [{preview}]")
+
+    if i < total:
+        time.sleep(delay)
+
+return results
 ```
 
 - [ ] **Step 6: Convert `run()` to logging and wire in `mark_ingested`**
@@ -2305,102 +2315,96 @@ with:
 Replace:
 
 ```python
-    pull_warehouse(
-        client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
-    )
-    con = duckdb.connect(
-        str(ROOT_PATH / "data" / "warehouse" / f"{LEBOURSIER_WAREHOUSE_NAME}.duckdb")
-    )
-    ensure_articles_table(con)
+pull_warehouse(client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY)
+con = duckdb.connect(
+    str(ROOT_PATH / "data" / "warehouse" / f"{LEBOURSIER_WAREHOUSE_NAME}.duckdb")
+)
+ensure_articles_table(con)
 
-    have = existing_urls(con)
-    print(f"Already stored (by URL): {len(have)}")
+have = existing_urls(con)
+print(f"Already stored (by URL): {len(have)}")
 
-    last_page = end_page
-    if scrape_all_pages or last_page is None:
-        print("Detecting pagination …")
-        last_page = get_total_pages()
-        print(f"Last listing page: {last_page}")
+last_page = end_page
+if scrape_all_pages or last_page is None:
+    print("Detecting pagination …")
+    last_page = get_total_pages()
+    print(f"Last listing page: {last_page}")
 
-    assert last_page is not None
+assert last_page is not None
 
-    max_queue = None if scrape_all_pages else max_new_articles
-    listings = fetch_listing_candidates(
-        start_page=start_page,
-        last_page=last_page,
-        skip_urls=have,
-        max_new=max_queue,
-        delay=listing_delay,
-    )
+max_queue = None if scrape_all_pages else max_new_articles
+listings = fetch_listing_candidates(
+    start_page=start_page,
+    last_page=last_page,
+    skip_urls=have,
+    max_new=max_queue,
+    delay=listing_delay,
+)
 
-    if not listings:
-        print("No new articles to fetch (all URLs on listing run were already saved).")
-        con.close()
-        return
-
-    print(f"\nFetching full text for {len(listings)} new article(s) …\n")
-    session = requests.Session()
-    fetched = fetch_full_for_listings(session, listings, delay=article_delay)
-    inserted = insert_articles(con, fetched)
+if not listings:
+    print("No new articles to fetch (all URLs on listing run were already saved).")
     con.close()
+    return
 
-    push_warehouse(
-        client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
-    )
-    print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{LEBOURSIER_KEY}")
+print(f"\nFetching full text for {len(listings)} new article(s) …\n")
+session = requests.Session()
+fetched = fetch_full_for_listings(session, listings, delay=article_delay)
+inserted = insert_articles(con, fetched)
+con.close()
+
+push_warehouse(client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY)
+print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{LEBOURSIER_KEY}")
 ```
 
 with:
 
 ```python
-    pull_warehouse(
-        client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
-    )
-    con = duckdb.connect(
-        str(ROOT_PATH / "data" / "warehouse" / f"{LEBOURSIER_WAREHOUSE_NAME}.duckdb")
-    )
-    ensure_articles_table(con)
+pull_warehouse(client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY)
+con = duckdb.connect(
+    str(ROOT_PATH / "data" / "warehouse" / f"{LEBOURSIER_WAREHOUSE_NAME}.duckdb")
+)
+ensure_articles_table(con)
 
-    have = existing_urls(con)
-    logger.info(f"{len(have)} article(s) already ingested.")
+have = existing_urls(con)
+logger.info(f"{len(have)} article(s) already ingested.")
 
-    last_page = end_page
-    if scrape_all_pages or last_page is None:
-        logger.info("Detecting pagination …")
-        last_page = get_total_pages()
-        logger.info(f"Last listing page: {last_page}")
+last_page = end_page
+if scrape_all_pages or last_page is None:
+    logger.info("Detecting pagination …")
+    last_page = get_total_pages()
+    logger.info(f"Last listing page: {last_page}")
 
-    assert last_page is not None
+assert last_page is not None
 
-    max_queue = None if scrape_all_pages else max_new_articles
-    listings = fetch_listing_candidates(
-        start_page=start_page,
-        last_page=last_page,
-        skip_urls=have,
-        max_new=max_queue,
-        delay=listing_delay,
-    )
+max_queue = None if scrape_all_pages else max_new_articles
+listings = fetch_listing_candidates(
+    start_page=start_page,
+    last_page=last_page,
+    skip_urls=have,
+    max_new=max_queue,
+    delay=listing_delay,
+)
 
-    if not listings:
-        logger.info("No new articles to fetch (all URLs on listing run were already saved).")
-        con.close()
-        return
-
-    logger.info(f"Fetching full text for {len(listings)} new article(s) …")
-    session = requests.Session()
-    fetched = fetch_full_for_listings(session, listings, delay=article_delay)
-    inserted = insert_articles(con, fetched)
-    for row in fetched:
-        mark_ingested(con, INGESTED_ARTICLES_TABLE, normalize_url(row["url"]))
-    con.close()
-
-    push_warehouse(
-        client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
-    )
+if not listings:
     logger.info(
-        f"Inserted {inserted} new article(s), marked {len(fetched)} as ingested "
-        f"-> {BUCKET_SCRAPED}/{LEBOURSIER_KEY}"
+        "No new articles to fetch (all URLs on listing run were already saved)."
     )
+    con.close()
+    return
+
+logger.info(f"Fetching full text for {len(listings)} new article(s) …")
+session = requests.Session()
+fetched = fetch_full_for_listings(session, listings, delay=article_delay)
+inserted = insert_articles(con, fetched)
+for row in fetched:
+    mark_ingested(con, INGESTED_ARTICLES_TABLE, normalize_url(row["url"]))
+con.close()
+
+push_warehouse(client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY)
+logger.info(
+    f"Inserted {inserted} new article(s), marked {len(fetched)} as ingested "
+    f"-> {BUCKET_SCRAPED}/{LEBOURSIER_KEY}"
+)
 ```
 
 - [ ] **Step 7: Add `setup_logging` to `main()`**
@@ -2508,21 +2512,26 @@ Replace:
 with:
 
 ```python
-    def __init__(self) -> None:
-        client = get_client()
-        self.df_info = self._load_info_csv(client)
+def __init__(self) -> None:
+    client = get_client()
+    self.df_info = self._load_info_csv(client)
 
-        pull_warehouse(client, DAILY_BULLETINS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
-        con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{DAILY_BULLETINS_WAREHOUSE_NAME}.duckdb"),
-            read_only=True,
-        )
-        try:
-            self.df_prices = self.get_tables(con, FACT_ASSET_OHLC)
-            self.df_transactions = self.get_tables(con, FACT_ASSET_TRANSACTIONS)
-            self.df_index = self.get_tables(con, FACT_INDEX_CLOSE)
-        finally:
-            con.close()
+    pull_warehouse(client, DAILY_BULLETINS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
+    con = duckdb.connect(
+        str(
+            ROOT_PATH
+            / "data"
+            / "warehouse"
+            / f"{DAILY_BULLETINS_WAREHOUSE_NAME}.duckdb"
+        ),
+        read_only=True,
+    )
+    try:
+        self.df_prices = self.get_tables(con, FACT_ASSET_OHLC)
+        self.df_transactions = self.get_tables(con, FACT_ASSET_TRANSACTIONS)
+        self.df_index = self.get_tables(con, FACT_INDEX_CLOSE)
+    finally:
+        con.close()
 ```
 
 Replace:
@@ -2685,82 +2694,88 @@ Replace:
 with:
 
 ```python
-    def __init__(self) -> None:
-        client = get_client()
-        pull_warehouse(client, TV_FINANCIALS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
-        con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{TV_FINANCIALS_WAREHOUSE_NAME}.duckdb"),
-            read_only=True,
-        )
+def __init__(self) -> None:
+    client = get_client()
+    pull_warehouse(client, TV_FINANCIALS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
+    con = duckdb.connect(
+        str(
+            ROOT_PATH / "data" / "warehouse" / f"{TV_FINANCIALS_WAREHOUSE_NAME}.duckdb"
+        ),
+        read_only=True,
+    )
 ```
 
 Replace:
 
 ```python
-    def get_financials(self, con) -> pd.DataFrame:
-        long_df = con.execute(
-            "SELECT Symbol, fiscal_period, metric, value FROM fact_financials_statements"
-        ).df()
-        wide = long_df.pivot(
-            index=["Symbol", "fiscal_period"], columns="metric", values="value"
-        ).reset_index()
-        wide.columns.name = None
-        return wide.sort_values(["Symbol", "fiscal_period"], ignore_index=True)
+def get_financials(self, con) -> pd.DataFrame:
+    long_df = con.execute(
+        "SELECT Symbol, fiscal_period, metric, value FROM fact_financials_statements"
+    ).df()
+    wide = long_df.pivot(
+        index=["Symbol", "fiscal_period"], columns="metric", values="value"
+    ).reset_index()
+    wide.columns.name = None
+    return wide.sort_values(["Symbol", "fiscal_period"], ignore_index=True)
 
-    def get_dividends(self, con) -> pd.DataFrame:
+
+def get_dividends(self, con) -> pd.DataFrame:
+    return con.execute(
+        "SELECT Symbol, dividend_ex_date, dividend_payment_date, dividend_type, dividend_amount "
+        "FROM fact_financials_dividends ORDER BY Symbol, dividend_ex_date"
+    ).df()
+
+
+def get_prices(self) -> pd.DataFrame:
+    PRICES_WAREHOUSE_NAME = "cse_prices"
+    client = get_client()
+    pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb"),
+        read_only=True,
+    )
+    try:
         return con.execute(
-            "SELECT Symbol, dividend_ex_date, dividend_payment_date, dividend_type, dividend_amount "
-            "FROM fact_financials_dividends ORDER BY Symbol, dividend_ex_date"
+            "SELECT * FROM fact_ohlcv WHERE Date = (SELECT MAX(Date) FROM fact_ohlcv)"
         ).df()
-
-    def get_prices(self) -> pd.DataFrame:
-        PRICES_WAREHOUSE_NAME = "cse_prices"
-        client = get_client()
-        pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
-        con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb"),
-            read_only=True,
-        )
-        try:
-            return con.execute(
-                "SELECT * FROM fact_ohlcv WHERE Date = (SELECT MAX(Date) FROM fact_ohlcv)"
-            ).df()
-        finally:
-            con.close()
+    finally:
+        con.close()
 ```
 
 with:
 
 ```python
-    def get_financials(self, con) -> pd.DataFrame:
-        long_df = con.execute(
-            f"SELECT Symbol, fiscal_period, metric, value FROM {FACT_FINANCIALS_STATEMENTS}"
-        ).df()
-        wide = long_df.pivot(
-            index=["Symbol", "fiscal_period"], columns="metric", values="value"
-        ).reset_index()
-        wide.columns.name = None
-        return wide.sort_values(["Symbol", "fiscal_period"], ignore_index=True)
+def get_financials(self, con) -> pd.DataFrame:
+    long_df = con.execute(
+        f"SELECT Symbol, fiscal_period, metric, value FROM {FACT_FINANCIALS_STATEMENTS}"
+    ).df()
+    wide = long_df.pivot(
+        index=["Symbol", "fiscal_period"], columns="metric", values="value"
+    ).reset_index()
+    wide.columns.name = None
+    return wide.sort_values(["Symbol", "fiscal_period"], ignore_index=True)
 
-    def get_dividends(self, con) -> pd.DataFrame:
+
+def get_dividends(self, con) -> pd.DataFrame:
+    return con.execute(
+        "SELECT Symbol, dividend_ex_date, dividend_payment_date, dividend_type, dividend_amount "
+        f"FROM {FACT_FINANCIALS_DIVIDENDS} ORDER BY Symbol, dividend_ex_date"
+    ).df()
+
+
+def get_prices(self) -> pd.DataFrame:
+    client = get_client()
+    pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb"),
+        read_only=True,
+    )
+    try:
         return con.execute(
-            "SELECT Symbol, dividend_ex_date, dividend_payment_date, dividend_type, dividend_amount "
-            f"FROM {FACT_FINANCIALS_DIVIDENDS} ORDER BY Symbol, dividend_ex_date"
+            f"SELECT * FROM {FACT_OHLCV} WHERE Date = (SELECT MAX(Date) FROM {FACT_OHLCV})"
         ).df()
-
-    def get_prices(self) -> pd.DataFrame:
-        client = get_client()
-        pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
-        con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb"),
-            read_only=True,
-        )
-        try:
-            return con.execute(
-                f"SELECT * FROM {FACT_OHLCV} WHERE Date = (SELECT MAX(Date) FROM {FACT_OHLCV})"
-            ).df()
-        finally:
-            con.close()
+    finally:
+        con.close()
 ```
 
 - [ ] **Step 3: Use the constants in `save_fundamentals`**
