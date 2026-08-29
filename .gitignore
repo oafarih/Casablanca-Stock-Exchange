@@ -31,3 +31,6 @@ plot/
 
 # Claude
 .claude/
+
+# Worktrees
+.worktrees/
