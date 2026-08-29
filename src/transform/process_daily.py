@@ -1,14 +1,23 @@
 import io
+import logging
 
 import duckdb
 import pandas as pd
 from botocore.exceptions import ClientError
 
 from src.constants import BUCKET_EXTRACTED, BUCKET_READY, ROOT_PATH
+from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
 
+DAILY_BULLETINS_WAREHOUSE_NAME = "daily_bulletins"
 PRICES_WAREHOUSE_NAME = "cse_prices"
+FACT_ASSET_OHLC = "fact_asset_ohlc"
+FACT_ASSET_TRANSACTIONS = "fact_asset_transactions"
+FACT_INDEX_CLOSE = "fact_index_close"
+FACT_OHLCV = "fact_ohlcv"
+
+logger = logging.getLogger(__name__)
 
 SPLIT_TOLERANCE = 0.10
 MATERIAL_SHARES_THRESHOLD = 0.15
@@ -23,15 +32,20 @@ class ProcessPrices:
         client = get_client()
         self.df_info = self._load_info_csv(client)
 
-        db_name = "daily_bulletins"
-        pull_warehouse(client, db_name, BUCKET_EXTRACTED)
+        pull_warehouse(client, DAILY_BULLETINS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
         con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{db_name}.duckdb"), read_only=True
+            str(
+                ROOT_PATH
+                / "data"
+                / "warehouse"
+                / f"{DAILY_BULLETINS_WAREHOUSE_NAME}.duckdb"
+            ),
+            read_only=True,
         )
         try:
-            self.df_prices = self.get_tables(con, "asset_ohlc")
-            self.df_transactions = self.get_tables(con, "asset_transactions")
-            self.df_index = self.get_tables(con, "index_close")
+            self.df_prices = self.get_tables(con, FACT_ASSET_OHLC)
+            self.df_transactions = self.get_tables(con, FACT_ASSET_TRANSACTIONS)
+            self.df_index = self.get_tables(con, FACT_INDEX_CLOSE)
         finally:
             con.close()
 
@@ -51,8 +65,8 @@ class ProcessPrices:
             raise
         return pd.read_csv(io.BytesIO(info_bytes))
 
-    def get_tables(self, con, name: str) -> pd.DataFrame:
-        return con.execute(f"SELECT * FROM fact_{name}").df()
+    def get_tables(self, con, table: str) -> pd.DataFrame:
+        return con.execute(f"SELECT * FROM {table}").df()
 
     # ---------- loading / merging ----------
 
@@ -433,13 +447,14 @@ class ProcessPrices:
             str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb")
         )
         try:
-            con.execute("CREATE OR REPLACE TABLE fact_ohlcv AS SELECT * FROM df")
+            con.execute(f"CREATE OR REPLACE TABLE {FACT_OHLCV} AS SELECT * FROM df")
         finally:
             con.close()
         push_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
 
 
 def main() -> None:
+    setup_logging("process_daily")
     processor = ProcessPrices()
     df = processor.get_ohlcv()
     processor.save_ohlcv(df)
