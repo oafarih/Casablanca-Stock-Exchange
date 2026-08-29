@@ -1,4 +1,5 @@
 import io
+import logging
 import re
 
 import duckdb
@@ -17,8 +18,24 @@ from src.constants import (
     SECTORS,
     TABLE_TITLES_DAILY,
 )
+from src.logging_config import setup_logging
 from src.storage.client import get_client
-from src.storage.warehouse import pull_warehouse, push_warehouse
+from src.storage.warehouse import (
+    already_ingested as warehouse_already_ingested,
+    ensure_ingested_table,
+    mark_ingested,
+    pull_warehouse,
+    push_warehouse,
+)
+
+WAREHOUSE_NAME = "daily_bulletins"
+FACT_ASSET_OHLC = "fact_asset_ohlc"
+FACT_ASSET_TRANSACTIONS = "fact_asset_transactions"
+FACT_INDEX_CLOSE = "fact_index_close"
+INGESTED_DAILY_TABLE = "_ingested_daily"
+DAILY_BULLETINS_PREFIX = "daily_bulletins/"
+
+logger = logging.getLogger(__name__)
 
 
 def get_text(pdf_source) -> dict[int, str]:
@@ -394,6 +411,9 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         if warn:
             warnings_list.append((result.get("Asset", "?"), warn))
 
+    for asset, warn in warnings_list:
+        logger.warning(f"{asset}: {warn}")
+
     if not rows:
         return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
 
@@ -440,8 +460,8 @@ def process_index_close(text: str) -> pd.DataFrame:
 
 
 def ensure_tables(con) -> None:
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS fact_asset_ohlc (
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {FACT_ASSET_OHLC} (
             ISIN VARCHAR,
             Asset VARCHAR,
             Number_of_Shares BIGINT,
@@ -456,8 +476,8 @@ def ensure_tables(con) -> None:
             Date DATE
         )
     """)
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS fact_asset_transactions (
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {FACT_ASSET_TRANSACTIONS} (
             Asset VARCHAR,
             Price DOUBLE,
             Quantity DOUBLE,
@@ -467,33 +487,24 @@ def ensure_tables(con) -> None:
             Date DATE
         )
     """)
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS fact_index_close (
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {FACT_INDEX_CLOSE} (
             Asset VARCHAR,
             Close DOUBLE,
             Date DATE
         )
     """)
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS _ingested_daily (
-            source_key VARCHAR PRIMARY KEY,
-            report_date DATE,
-            ingested_at TIMESTAMP DEFAULT current_timestamp
-        )
-    """)
+    ensure_ingested_table(con, INGESTED_DAILY_TABLE, {"report_date": "DATE"})
 
 
 def already_ingested(con, source_key: str) -> bool:
-    row = con.execute(
-        "SELECT 1 FROM _ingested_daily WHERE source_key = ?", [source_key]
-    ).fetchone()
-    return row is not None
+    return warehouse_already_ingested(con, INGESTED_DAILY_TABLE, source_key)
 
 
 def list_daily_pdf_keys(client) -> list[str]:
     keys: list[str] = []
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix="daily_bulletins/"):
+    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix=DAILY_BULLETINS_PREFIX):
         for obj in page.get("Contents", []):
             if obj["Key"].endswith(".pdf"):
                 keys.append(obj["Key"])
@@ -526,47 +537,44 @@ def extract_one_pdf(con, client, key: str) -> None:
     df_asset_transactions["Date"] = date
     df_index_close["Date"] = date
 
-    con.execute("INSERT INTO fact_asset_ohlc SELECT * FROM df_asset_ohlc")
+    con.execute(f"INSERT INTO {FACT_ASSET_OHLC} SELECT * FROM df_asset_ohlc")
     con.execute(
-        "INSERT INTO fact_asset_transactions SELECT * FROM df_asset_transactions"
+        f"INSERT INTO {FACT_ASSET_TRANSACTIONS} SELECT * FROM df_asset_transactions"
     )
-    con.execute("INSERT INTO fact_index_close SELECT * FROM df_index_close")
-    con.execute(
-        "INSERT INTO _ingested_daily (source_key, report_date) VALUES (?, ?)",
-        [key, date.date()],
-    )
+    con.execute(f"INSERT INTO {FACT_INDEX_CLOSE} SELECT * FROM df_index_close")
+    mark_ingested(con, INGESTED_DAILY_TABLE, key, report_date=date.date())
 
 
 def main() -> None:
-    db_name = "daily_bulletins"
-
+    setup_logging("extract_daily")
     client = get_client()
-    pull_warehouse(client, db_name, BUCKET_EXTRACTED)
+    pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
-    con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{db_name}.duckdb"))
+    con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb"))
     ensure_tables(con)
 
     keys = list_daily_pdf_keys(client)
     pending = [k for k in keys if not already_ingested(con, k)]
-    print(
-        f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/daily_bulletins/, {len(pending)} pending extraction."
+    logger.info(
+        f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/{DAILY_BULLETINS_PREFIX}, "
+        f"{len(pending)} pending extraction."
     )
 
     ingested = 0
     for key in pending:
         try:
             extract_one_pdf(con, client, key)
-            print(f"Extracted {key}")
+            logger.info(f"Extracted {key}")
             ingested += 1
-        except Exception as e:
-            print(f"Failed to extract {key}: {e}")
+        except Exception:
+            logger.exception(f"Failed to extract {key}")
 
     con.close()
 
     if ingested:
-        push_warehouse(client, db_name, BUCKET_EXTRACTED)
+        push_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
     else:
-        print("Nothing new — warehouse file not re-uploaded.")
+        logger.info("Nothing new — warehouse file not re-uploaded.")
 
 
 if __name__ == "__main__":
