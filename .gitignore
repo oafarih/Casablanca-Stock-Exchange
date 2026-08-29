@@ -22,6 +22,7 @@ uv.lock
 
 # Data
 data/
+logs/
 
 # Plots
 plot/
