@@ -1,3 +1,4 @@
+import logging
 import time
 from datetime import date, timedelta
 
@@ -6,9 +7,14 @@ import urllib3
 from dateutil.relativedelta import relativedelta
 
 from src.constants import BUCKET_SCRAPED, HEADERS_CSE
+from src.logging_config import setup_logging
 from src.storage.client import get_client, object_exists
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+DAILY_BULLETIN_KEY = lambda date_str: f"daily_bulletins/{date_str}_daily_report.pdf"
+
+logger = logging.getLogger(__name__)
 
 
 def download_file(url: str, key: str, session: requests.Session, client) -> bool:
@@ -18,7 +24,7 @@ def download_file(url: str, key: str, session: requests.Session, client) -> bool
         )
         content_type = resp.headers.get("Content-Type", "")
         if "application/json" in content_type or resp.content.strip().startswith(b"{"):
-            print(f"Doesn't exist: {key}")
+            logger.debug(f"Doesn't exist: {key}")
             return False
         resp.raise_for_status()
 
@@ -30,20 +36,20 @@ def download_file(url: str, key: str, session: requests.Session, client) -> bool
         )
 
         size_kb = len(resp.content) / 1024
-        print(f"{key}  ({size_kb:.0f} KB)")
+        logger.info(f"{key}  ({size_kb:.0f} KB)")
 
-    except requests.HTTPError as e:
-        print(f"HTTP error for {key}: {e}")
+    except requests.HTTPError:
+        logger.exception(f"HTTP error for {key}")
 
-    except Exception as e:
-        print(f"Failed {key}: {e}")
+    except Exception:
+        logger.exception(f"Failed {key}")
 
 
 def scrape_daily(start_date: date, client, session: requests.Session) -> None:
     today = date.today()
     current = start_date
 
-    print(f"Scraping daily reports from {start_date} to {today}...")
+    logger.info(f"Scraping daily reports from {start_date} to {today}...")
 
     while current <= today:
         if current.weekday() >= 5:
@@ -51,10 +57,10 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
             continue
 
         date_str = current.strftime("%Y-%m-%d")
-        key = f"daily_bulletins/{date_str}_daily_report.pdf"
+        key = DAILY_BULLETIN_KEY(date_str)
 
         if object_exists(client, BUCKET_SCRAPED, key):
-            print(f"Already exists: {key}")
+            logger.debug(f"Already exists: {key}")
             current += timedelta(days=1)
             continue
         else:
@@ -69,6 +75,7 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
 
 
 def main():
+    setup_logging("scrape_cse")
     client = get_client()
     session = requests.Session()
 
