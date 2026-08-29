@@ -67,8 +67,10 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    for article bodies — see the "News scraping" sections in README.md for why.
 2. **`src/extract/`** — parses raw files (`pdfplumber` for PDFs, `json`/`pandas` for TradingView
    dumps) into typed DuckDB fact tables. Idempotent: each extractor tracks what it has already
-   ingested (an `_ingested_daily` table, or a `SELECT ... WHERE Symbol = ?` check) and only
-   processes new source files per run.
+   ingested in an `_ingested_*` table (`_ingested_daily` for `extract_daily.py`,
+   `_ingested_financials` for `extract_financials.py`), via the shared `ensure_ingested_table`/
+   `already_ingested`/`mark_ingested` helpers in `src/storage/warehouse.py`, and only processes
+   new source files per run.
 3. **`src/storage/`** — the sync layer everything else depends on:
    - `client.py`: `get_client()` builds the boto3 S3 client from `.env`; import this rather than
      constructing a client anywhere else.
