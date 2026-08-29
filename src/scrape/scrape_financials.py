@@ -1,5 +1,6 @@
 import io
 import json
+import logging
 import time
 
 import pandas as pd
@@ -10,7 +11,12 @@ from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
 from src.constants import BUCKET_READY, BUCKET_SCRAPED, WEBSOCKET_INTERCEPT
+from src.logging_config import setup_logging
 from src.storage.client import get_client
+
+TV_FINANCIALS_KEY = lambda symbol: f"tv_financials/{symbol.split('-')[-1]}.json"
+
+logger = logging.getLogger(__name__)
 
 
 def get_symbols(client) -> list[str]:
@@ -46,10 +52,10 @@ def setup_driver():
 
 
 def get_financials(client, driver, symbol: str) -> list:
-    key = f"tv_financials/{symbol.split('-')[-1]}.json"
+    key = TV_FINANCIALS_KEY(symbol)
 
     url = f"https://www.tradingview.com/symbols/{symbol}"
-    print(f"-> Loading: {url}")
+    logger.info(f"-> Loading: {url}")
 
     driver.execute_cdp_cmd(
         "Page.addScriptToEvaluateOnNewDocument",
@@ -57,7 +63,7 @@ def get_financials(client, driver, symbol: str) -> list:
     )
 
     driver.get(url)
-    print("Waiting 20s for WebSocket data...")
+    logger.debug("Waiting 20s for WebSocket data...")
     time.sleep(20)
 
     messages = driver.execute_script("return window.__wsMessages || [];")
@@ -68,11 +74,12 @@ def get_financials(client, driver, symbol: str) -> list:
     client.put_object(
         Bucket=BUCKET_SCRAPED, Key=key, Body=body, ContentType="application/json"
     )
-    print(f"Uploaded -> {BUCKET_SCRAPED}/{key}")
+    logger.info(f"Uploaded -> {BUCKET_SCRAPED}/{key}")
     return messages
 
 
 def main():
+    setup_logging("scrape_financials")
     client = get_client()
     symbols = get_symbols(client)
 
@@ -81,22 +88,20 @@ def main():
         try:
             driver = setup_driver()
             break
-        except WebDriverException as exc:
-            print(f"ERROR launching Chrome, attempt {attempt + 1}/3: {exc}")
+        except WebDriverException:
+            logger.exception(f"ERROR launching Chrome, attempt {attempt + 1}/3")
             time.sleep(3)
     if driver is None:
-        print("Could not launch Chrome after 3 attempts, giving up.")
+        logger.error("Could not launch Chrome after 3 attempts, giving up.")
         return
 
     try:
         for symbol in symbols:
-            print(f"\n{'═' * 50}")
-            print(f"Symbol: {symbol}")
-            print(f"{'═' * 50}")
+            logger.info(f"Symbol: {symbol}")
 
             messages = get_financials(client, driver, symbol)
             if not messages:
-                print("No financials captured")
+                logger.warning("No financials captured")
             time.sleep(3)
     finally:
         driver.quit()
