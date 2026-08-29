@@ -1,5 +1,7 @@
 import logging
 
+import pytest
+
 import src.logging_config as logging_config_module
 from src.logging_config import setup_logging
 
@@ -10,18 +12,23 @@ def _clear_root_handlers():
         root_logger.removeHandler(handler)
 
 
-def test_setup_logging_creates_log_file(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True)
+def logging_cleanup(tmp_path, monkeypatch):
     monkeypatch.setattr(logging_config_module, "LOG_DIR", tmp_path / "logs")
+    _clear_root_handlers()
+    yield
+    _clear_root_handlers()
+
+
+def test_setup_logging_creates_log_file(tmp_path):
     _clear_root_handlers()
 
     setup_logging("test_script")
 
     assert (tmp_path / "logs" / "test_script.log").exists()
-    _clear_root_handlers()
 
 
-def test_setup_logging_is_idempotent(tmp_path, monkeypatch):
-    monkeypatch.setattr(logging_config_module, "LOG_DIR", tmp_path / "logs")
+def test_setup_logging_is_idempotent():
     _clear_root_handlers()
 
     setup_logging("test_script")
@@ -29,13 +36,11 @@ def test_setup_logging_is_idempotent(tmp_path, monkeypatch):
     setup_logging("test_script_again")
 
     assert len(logging.getLogger().handlers) == handler_count
+
+
+def test_setup_logging_honors_log_level_env_var(monkeypatch):
     _clear_root_handlers()
-
-
-def test_setup_logging_honors_log_level_env_var(tmp_path, monkeypatch):
-    monkeypatch.setattr(logging_config_module, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
-    _clear_root_handlers()
 
     setup_logging("test_script")
 
@@ -47,4 +52,3 @@ def test_setup_logging_honors_log_level_env_var(tmp_path, monkeypatch):
     ]
     assert len(console_handlers) == 1
     assert console_handlers[0].level == logging.DEBUG
-    _clear_root_handlers()
