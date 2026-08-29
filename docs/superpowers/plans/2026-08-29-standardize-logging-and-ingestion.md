@@ -13,10 +13,11 @@
 ## Global Constraints
 
 - No `argparse` anywhere; every script stays runnable via its existing `main()` with no CLI args.
-- No docstrings or comments in new/changed code, except where a comment already exists and must be preserved (e.g. `# noqa: F841` lines in the news scrapers) or a new `# noqa: E731` is required on a lambda-assigned-to-a-name line.
+- No docstrings or comments in new/changed code, except where a comment already exists and must be preserved (e.g. `# noqa: F841` lines in the news scrapers). Do **not** add `# noqa: E731` to lambda-assigned-to-a-name lines: this project's `pyproject.toml` `[tool.ruff.lint]` does not enable `E731` (verified by running `uv run ruff check` against a lambda constant — it raises `RUF100 Unused noqa directive (non-enabled: E731)` if a noqa is present, and raises nothing if it is absent), so an `E731` noqa is always dead weight here, not a real suppression.
 - Use `uv` for dependency changes — there should be none; stdlib `logging` only.
 - Do not change existing function signatures that `src/orchestration/assets.py` depends on (all `main()` functions across `src/scrape`, `src/extract`, `src/transform`).
-- Every warehouse name, DuckDB table/dataframe name, and object-storage bucket key referenced by a script is defined once as a top-of-file constant (plain constant for a static string, top-level `lambda` with `# noqa: E731` for an f-string that needs an argument).
+- Every warehouse name, DuckDB table/dataframe name, and object-storage bucket key referenced by a script is defined once as a top-of-file constant (plain constant for a static string, top-level `lambda` — no noqa comment, per the ruling above — for an f-string that needs an argument).
+- Any `from module import (a as b, c, d)` block that mixes an aliased import with plain imports from the same module must be split into two separate `from module import (...)` statements — one for the aliased name(s), one for the rest — to satisfy `ruff check`'s `I001` (import sorting). Run `uv run ruff check <file>` after writing any such import block and fix before committing.
 - `scrape_cse.py` and `scrape_financials.py` are explicitly **excluded** from the `_ingested`-table wiring (per user decision during planning): they have no DuckDB warehouse today (dedup is via S3 `object_exists()`), and no new warehouse is being introduced for them. They still get the logging conversion and the bucket-key-as-lambda treatment.
 - `scrape_tv.py` is also excluded from `_ingested`-table wiring: it already dedups incrementally per `(Symbol, Date)` via `latest_date_for_symbol` + `upsert_symbol_data` directly against its fact tables, so there is no "pending item" list to skip in the way `extract_daily.py` has one. Only logging conversion applies there.
 - `process_daily.py` / `process_financials.py` fully recompute and `CREATE OR REPLACE` their output tables every run (not incremental row inserts), so no `_ingested` table applies to them either — only the constants-hoisting and logging boilerplate.
@@ -343,6 +344,8 @@ from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import (
     already_ingested as warehouse_already_ingested,
+)
+from src.storage.warehouse import (
     ensure_ingested_table,
     mark_ingested,
     pull_warehouse,
@@ -647,6 +650,8 @@ from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import (
     already_ingested as warehouse_already_ingested,
+)
+from src.storage.warehouse import (
     ensure_ingested_table,
     mark_ingested,
     pull_warehouse,
@@ -657,7 +662,7 @@ WAREHOUSE_NAME = "tv_financials"
 FACT_FINANCIALS_STATEMENTS = "fact_financials_statements"
 FACT_FINANCIALS_DIVIDENDS = "fact_financials_dividends"
 TV_FINANCIALS_PREFIX = "tv_financials/"
-TV_FINANCIALS_KEY = lambda symbol: f"{TV_FINANCIALS_PREFIX}{symbol}.json"  # noqa: E731
+TV_FINANCIALS_KEY = lambda symbol: f"{TV_FINANCIALS_PREFIX}{symbol}.json"
 INGESTED_FINANCIALS_TABLE = "_ingested_financials"
 
 logger = logging.getLogger(__name__)
@@ -978,7 +983,7 @@ from src.storage.client import get_client, object_exists
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-DAILY_BULLETIN_KEY = lambda date_str: f"daily_bulletins/{date_str}_daily_report.pdf"  # noqa: E731
+DAILY_BULLETIN_KEY = lambda date_str: f"daily_bulletins/{date_str}_daily_report.pdf"
 
 logger = logging.getLogger(__name__)
 ```
@@ -1173,7 +1178,7 @@ from src.constants import BUCKET_READY, BUCKET_SCRAPED, WEBSOCKET_INTERCEPT
 from src.logging_config import setup_logging
 from src.storage.client import get_client
 
-TV_FINANCIALS_KEY = lambda symbol: f"tv_financials/{symbol.split('-')[-1]}.json"  # noqa: E731
+TV_FINANCIALS_KEY = lambda symbol: f"tv_financials/{symbol.split('-')[-1]}.json"
 
 logger = logging.getLogger(__name__)
 ```
@@ -2872,7 +2877,7 @@ Expected: all tests PASS (selenium-marked tests excluded by default per `pyproje
 - [ ] **Step 2: Run ruff check**
 
 Run: `uv run ruff check .`
-Expected: no errors. If `E731` fires on any of the `TV_FINANCIALS_KEY`/`DAILY_BULLETIN_KEY` lambda lines despite the inline `# noqa: E731`, fix the noqa placement (it must be on the same physical line as the `lambda`).
+Expected: no errors. In particular: no `RUF100` (unused noqa) on the `TV_FINANCIALS_KEY`/`DAILY_BULLETIN_KEY` lambda lines — they must carry no `# noqa: E731` at all, since this project's ruff config does not enable `E731` — and no `I001` on any `from src.storage.warehouse import (...)` block that mixes an aliased import (`already_ingested as warehouse_already_ingested`) with plain imports; those must be two separate `from` statements.
 
 - [ ] **Step 3: Run ruff format**
 
