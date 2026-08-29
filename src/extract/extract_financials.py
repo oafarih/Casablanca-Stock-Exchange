@@ -1,13 +1,28 @@
 import json
+import logging
 
 import duckdb
 import pandas as pd
 
 from src.constants import BUCKET_EXTRACTED, BUCKET_SCRAPED, ROOT_PATH
+from src.logging_config import setup_logging
 from src.storage.client import get_client
-from src.storage.warehouse import pull_warehouse, push_warehouse
+from src.storage.warehouse import (
+    already_ingested as warehouse_already_ingested,
+    ensure_ingested_table,
+    mark_ingested,
+    pull_warehouse,
+    push_warehouse,
+)
 
 WAREHOUSE_NAME = "tv_financials"
+FACT_FINANCIALS_STATEMENTS = "fact_financials_statements"
+FACT_FINANCIALS_DIVIDENDS = "fact_financials_dividends"
+TV_FINANCIALS_PREFIX = "tv_financials/"
+TV_FINANCIALS_KEY = lambda symbol: f"{TV_FINANCIALS_PREFIX}{symbol}.json"  # noqa: E731
+INGESTED_FINANCIALS_TABLE = "_ingested_financials"
+
+logger = logging.getLogger(__name__)
 
 TARGET_COLS = [
     "total_revenue",
@@ -30,16 +45,16 @@ DIVIDENDS_COLS = [
 
 
 def ensure_tables(con) -> None:
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS fact_financials_statements (
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {FACT_FINANCIALS_STATEMENTS} (
             Symbol VARCHAR,
             fiscal_period VARCHAR,
             metric VARCHAR,
             value DOUBLE
         )
     """)
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS fact_financials_dividends (
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {FACT_FINANCIALS_DIVIDENDS} (
             Symbol VARCHAR,
             dividend_ex_date DATE,
             dividend_payment_date DATE,
@@ -47,19 +62,17 @@ def ensure_tables(con) -> None:
             dividend_amount DOUBLE
         )
     """)
+    ensure_ingested_table(con, INGESTED_FINANCIALS_TABLE)
 
 
 def already_extracted(con, symbol: str) -> bool:
-    row = con.execute(
-        "SELECT 1 FROM fact_financials_statements WHERE Symbol = ? LIMIT 1", [symbol]
-    ).fetchone()
-    return row is not None
+    return warehouse_already_ingested(con, INGESTED_FINANCIALS_TABLE, symbol)
 
 
 def list_financials_symbols(client) -> list[str]:
     symbols: list[str] = []
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix="tv_financials/"):
+    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix=TV_FINANCIALS_PREFIX):
         for obj in page.get("Contents", []):
             key = obj["Key"]
             if key.endswith(".json"):
@@ -68,7 +81,7 @@ def list_financials_symbols(client) -> list[str]:
 
 
 def extract_financials(con, client, symbol: str) -> bool:
-    key = f"tv_financials/{symbol}.json"
+    key = TV_FINANCIALS_KEY(symbol)
     raw_bytes = client.get_object(Bucket=BUCKET_SCRAPED, Key=key)["Body"].read()
     financial_data = json.loads(raw_bytes)["financial_data"]
 
@@ -116,12 +129,14 @@ def extract_financials(con, client, symbol: str) -> bool:
     )
     statements.insert(0, "Symbol", symbol)
 
-    con.execute("INSERT INTO fact_financials_statements SELECT * FROM statements")
-    con.execute("INSERT INTO fact_financials_dividends SELECT * FROM dividends")
+    con.execute(f"INSERT INTO {FACT_FINANCIALS_STATEMENTS} SELECT * FROM statements")
+    con.execute(f"INSERT INTO {FACT_FINANCIALS_DIVIDENDS} SELECT * FROM dividends")
+    mark_ingested(con, INGESTED_FINANCIALS_TABLE, symbol)
     return True
 
 
 def main() -> None:
+    setup_logging("extract_financials")
     client = get_client()
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
@@ -132,27 +147,28 @@ def main() -> None:
 
     symbols = list_financials_symbols(client)
     pending = [s for s in symbols if not already_extracted(con, s)]
-    print(
-        f"{len(symbols)} symbol(s) in {BUCKET_SCRAPED}/tv_financials/, {len(pending)} pending extraction."
+    logger.info(
+        f"{len(symbols)} symbol(s) in {BUCKET_SCRAPED}/{TV_FINANCIALS_PREFIX}, "
+        f"{len(pending)} pending extraction."
     )
 
     extracted = 0
     for symbol in pending:
         try:
             if extract_financials(con, client, symbol):
-                print(f"Extracted {symbol}")
+                logger.info(f"Extracted {symbol}")
                 extracted += 1
             else:
-                print(f"{symbol}: no matching financial_data block found, skipped.")
-        except Exception as e:
-            print(f"Failed to extract {symbol}: {e}")
+                logger.warning(f"{symbol}: no matching financial_data block found, skipped.")
+        except Exception:
+            logger.exception(f"Failed to extract {symbol}")
 
     con.close()
 
     if extracted:
         push_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
     else:
-        print("Nothing new — warehouse file not re-uploaded.")
+        logger.info("Nothing new — warehouse file not re-uploaded.")
 
 
 if __name__ == "__main__":

@@ -3,11 +3,13 @@ import json
 import duckdb
 
 from src.extract.extract_financials import (
+    INGESTED_FINANCIALS_TABLE,
     already_extracted,
     ensure_tables,
     extract_financials,
     list_financials_symbols,
 )
+from src.storage.warehouse import mark_ingested
 
 
 def test_list_financials_symbols_lists_json_files(s3_client):
@@ -24,10 +26,7 @@ def test_already_extracted_tracks_symbols():
     ensure_tables(con)
     assert already_extracted(con, "IAM") is False
 
-    con.execute(
-        "INSERT INTO fact_financials_statements VALUES (?, ?, ?, ?)",
-        ["IAM", "2023", "total_revenue", 1200.0],
-    )
+    mark_ingested(con, INGESTED_FINANCIALS_TABLE, "IAM")
     assert already_extracted(con, "IAM") is True
     con.close()
 
