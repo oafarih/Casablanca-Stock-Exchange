@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 
@@ -7,11 +8,19 @@ import requests
 from bs4 import BeautifulSoup
 
 from src.constants import BUCKET_SCRAPED, HEADERS_BOURSE_NEWS, ROOT_PATH
+from src.logging_config import setup_logging
 from src.storage.client import get_client
-from src.storage.warehouse import pull_warehouse, push_warehouse
+from src.storage.warehouse import (
+    ensure_ingested_table,
+    mark_ingested,
+    pull_warehouse,
+    push_warehouse,
+)
 
 NEWS_WAREHOUSE_NAME = "boursenews"
 NEWS_KEY = "news/boursenews.duckdb"
+ARTICLES_TABLE = "articles"
+INGESTED_ARTICLES_TABLE = "_ingested_articles"
 ARTICLE_COLUMNS = [
     "url",
     "category",
@@ -28,10 +37,12 @@ ARTICLE_COLUMNS = [
     "error",
 ]
 
+logger = logging.getLogger(__name__)
+
 
 def ensure_articles_table(con) -> None:
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS articles (
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {ARTICLES_TABLE} (
             url VARCHAR PRIMARY KEY,
             category VARCHAR,
             title VARCHAR,
@@ -47,10 +58,11 @@ def ensure_articles_table(con) -> None:
             error VARCHAR
         )
     """)
+    ensure_ingested_table(con, INGESTED_ARTICLES_TABLE)
 
 
 def existing_urls(con) -> set[str]:
-    rows = con.execute("SELECT url FROM articles").fetchall()
+    rows = con.execute(f"SELECT url FROM {ARTICLES_TABLE}").fetchall()
     return {normalize_url(r[0]) for r in rows}
 
 
@@ -63,9 +75,11 @@ def insert_articles(con, articles: list[dict]) -> int:
         return 0
     rows = [normalize_article_record(a) for a in articles]
     df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841 (referenced by name in the SQL string below)
-    before = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
-    con.execute("INSERT INTO articles SELECT * FROM df ON CONFLICT (url) DO NOTHING")
-    after = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+    before = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
+    con.execute(
+        f"INSERT INTO {ARTICLES_TABLE} SELECT * FROM df ON CONFLICT (url) DO NOTHING"
+    )
+    after = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
     return after - before
 
 
@@ -244,13 +258,12 @@ def fetch_listing_candidates(
             break
 
         url = f"https://boursenews.ma/articles/marches/{page_num}"
-        print(f"[listing {idx}] page {page_num} … ", end="", flush=True)
         try:
             r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
             r.encoding = "utf-8"
             r.raise_for_status()
-        except requests.RequestException as exc:
-            print(f"ERROR: {exc}")
+        except requests.RequestException:
+            logger.exception(f"[listing {idx}] page {page_num} failed")
             continue
 
         rows = parse_listing_page(r.text)
@@ -264,7 +277,10 @@ def fetch_listing_candidates(
             if max_new is not None and len(candidates) >= max_new:
                 break
 
-        print(f"{len(rows)} rows, +{new_on_page} new (queue: {len(candidates)})")
+        logger.debug(
+            f"[listing {idx}] page {page_num}: {len(rows)} rows, "
+            f"+{new_on_page} new (queue: {len(candidates)})"
+        )
 
         if page_num < hi - 1:
             time.sleep(delay)
@@ -282,13 +298,12 @@ def scrape_full_for_listings(
 
     for i, row in enumerate(listings, start=1):
         url = row["url"]
-        print(f"[article {i}/{total}] {url} … ", end="", flush=True)
         try:
             r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
             r.encoding = "utf-8"
             r.raise_for_status()
         except requests.RequestException as exc:
-            print(f"ERROR: {exc}")
+            logger.exception(f"[article {i}/{total}] {url} failed")
             err = merge_listing_into_article({"url": url, "error": str(exc)}, row)
             results.append(err)
             if i < total:
@@ -299,7 +314,7 @@ def scrape_full_for_listings(
         merged = merge_listing_into_article(article, row)
         results.append(merged)
         preview = article["title"][:60] if article.get("title") else "(no title)"
-        print(f"OK [{preview}]")
+        logger.debug(f"[article {i}/{total}] {url}: OK [{preview}]")
 
         if i < total:
             time.sleep(delay)
@@ -326,13 +341,13 @@ def run(
     have = existing_urls(con)
     session = requests.Session()
 
-    print(f"Already stored (by URL): {len(have)}")
+    logger.info(f"{len(have)} article(s) already ingested.")
 
     last_page = end_page
     if scrape_all_pages or last_page is None:
-        print("Detecting pagination …")
+        logger.info("Detecting pagination …")
         last_page = get_total_pages(session)
-        print(f"Last listing page: {last_page}")
+        logger.info(f"Last listing page: {last_page}")
 
     assert last_page is not None
 
@@ -347,20 +362,28 @@ def run(
     )
 
     if not listings:
-        print("No new articles to fetch (all URLs on listing run were already saved).")
+        logger.info(
+            "No new articles to fetch (all URLs on listing run were already saved)."
+        )
         con.close()
         return
 
-    print(f"\nFetching full text for {len(listings)} new article(s) …\n")
+    logger.info(f"Fetching full text for {len(listings)} new article(s) …")
     fetched = scrape_full_for_listings(session, listings, delay=article_delay)
     inserted = insert_articles(con, fetched)
+    for row in fetched:
+        mark_ingested(con, INGESTED_ARTICLES_TABLE, normalize_url(row["url"]))
     con.close()
 
     push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
-    print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{NEWS_KEY}")
+    logger.info(
+        f"Inserted {inserted} new article(s), marked {len(fetched)} as ingested "
+        f"-> {BUCKET_SCRAPED}/{NEWS_KEY}"
+    )
 
 
 def main() -> None:
+    setup_logging("scrape_boursenews")
     SCRAPE_ALL = False
     MAX_NEW_ARTICLES = 100
     START_PAGE = 1
