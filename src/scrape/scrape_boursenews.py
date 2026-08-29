@@ -236,14 +236,14 @@ def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
 
 
 def fetch_listing_candidates(
-    session: requests.Session,
-    *,
-    start_page: int,
-    last_page: int,
-    skip_urls: set[str],
-    max_new: int | None,
-    delay: float,
-) -> list[dict]:
+        session: requests.Session,
+        *,
+        start_page: int,
+        last_page: int,
+        skip_urls: set[str],
+        max_new: int | None,
+        delay: float,
+    ) -> list[dict]:
     candidates: list[dict] = []
     hi = last_page + 1
 
@@ -283,10 +283,10 @@ def fetch_listing_candidates(
 
 
 def scrape_full_for_listings(
-    session: requests.Session,
-    listings: list[dict],
-    delay: float,
-) -> list[dict]:
+        session: requests.Session,
+        listings: list[dict],
+        delay: float,
+    ) -> list[dict]:
     results: list[dict] = []
     total = len(listings)
 
@@ -317,15 +317,15 @@ def scrape_full_for_listings(
 
 
 def run(
-    client,
-    *,
-    scrape_all_pages: bool,
-    max_new_articles: int | None,
-    start_page: int,
-    end_page: int | None,
-    listing_delay: float,
-    article_delay: float,
-) -> None:
+        client,
+        *,
+        scrape_all_pages: bool,
+        max_new_articles: int | None,
+        start_page: int,
+        end_page: int | None,
+        listing_delay: float,
+        article_delay: float,
+    ) -> None:
     pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
     con = duckdb.connect(
         str(ROOT_PATH / "data" / "warehouse" / f"{NEWS_WAREHOUSE_NAME}.duckdb")

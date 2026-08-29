@@ -332,8 +332,8 @@ def test_process_bonus_share_events_detects_and_backdates(process_prices):
 
 
 def test_save_ohlcv_writes_fact_ohlcv_to_cse_ready(
-    process_prices, s3_client, warehouse_path
-):
+        process_prices, s3_client, warehouse_path
+    ):
     df = process_prices.get_ohlcv()
     process_prices.save_ohlcv(df)
 

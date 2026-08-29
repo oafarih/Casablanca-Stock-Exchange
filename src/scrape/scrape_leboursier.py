@@ -215,13 +215,13 @@ def parse_listing_page(html: str) -> list[dict]:
 
 
 def fetch_listing_candidates(
-    *,
-    start_page: int,
-    last_page: int,
-    skip_urls: set[str],
-    max_new: int | None,
-    delay: float,
-) -> list[dict]:
+        *,
+        start_page: int,
+        last_page: int,
+        skip_urls: set[str],
+        max_new: int | None,
+        delay: float,
+    ) -> list[dict]:
     candidates: list[dict] = []
     hi = last_page + 1
 
@@ -311,10 +311,10 @@ def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
 
 
 def fetch_full_for_listings(
-    session: requests.Session,
-    listings: list[dict],
-    delay: float,
-) -> list[dict]:
+        session: requests.Session,
+        listings: list[dict],
+        delay: float,
+    ) -> list[dict]:
     results: list[dict] = []
     total = len(listings)
 
@@ -361,15 +361,15 @@ def fetch_full_for_listings(
 
 
 def run(
-    client,
-    *,
-    scrape_all_pages: bool,
-    max_new_articles: int | None,
-    start_page: int,
-    end_page: int | None,
-    listing_delay: float,
-    article_delay: float,
-) -> None:
+        client,
+        *,
+        scrape_all_pages: bool,
+        max_new_articles: int | None,
+        start_page: int,
+        end_page: int | None,
+        listing_delay: float,
+        article_delay: float,
+    ) -> None:
     pull_warehouse(
         client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
     )

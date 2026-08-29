@@ -22,14 +22,14 @@ logger = logging.getLogger(__name__)
 
 
 def tv_get_hist(
-    tv: TvDatafeed,
-    symbol: str,
-    exchange: str,
-    interval: Interval,
-    n_bars: int,
-    max_retries: int = 5,
-    wait_seconds: int = 5,
-):
+        tv: TvDatafeed,
+        symbol: str,
+        exchange: str,
+        interval: Interval,
+        n_bars: int,
+        max_retries: int = 5,
+        wait_seconds: int = 5,
+    ):
     for attempt in range(max_retries):
         try:
             df = tv.get_hist(
@@ -115,14 +115,14 @@ def upsert_symbol_data(con, table: str, symbol: str, df: pd.DataFrame) -> bool:
 
 
 def fetch_symbol(
-    tv: TvDatafeed,
-    con,
-    table: str,
-    exchange: str,
-    symbol: str,
-    asset: str,
-    col_rename: dict,
-) -> bool:
+        tv: TvDatafeed,
+        con,
+        table: str,
+        exchange: str,
+        symbol: str,
+        asset: str,
+        col_rename: dict,
+    ) -> bool:
     latest_date = latest_date_for_symbol(con, table, symbol)
     today = pd.to_datetime("today").date()
     n_bars = 5000 if latest_date is None else max((today - latest_date).days, 1)

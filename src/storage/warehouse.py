@@ -28,8 +28,8 @@ def push_warehouse(client, name, bucket, key=None) -> None:
 
 
 def ensure_ingested_table(
-    con, table_name: str, extra_cols: dict[str, str] | None = None
-) -> None:
+        con, table_name: str, extra_cols: dict[str, str] | None = None
+    ) -> None:
     extra_cols = extra_cols or {}
     extra_cols_sql = "".join(
         f"{col} {sql_type},\n            " for col, sql_type in extra_cols.items()

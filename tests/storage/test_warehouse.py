@@ -48,8 +48,8 @@ def test_pull_warehouse_noop_when_bucket_empty(s3_client, warehouse_path):
 
 
 def test_pull_warehouse_skips_download_when_local_copy_exists(
-    s3_client, warehouse_path
-):
+        s3_client, warehouse_path
+    ):
     local_path = warehouse_path / "sample.duckdb"
     _write_local_duckdb(local_path, 1)
     push_warehouse(s3_client, "sample", "cse-ready")

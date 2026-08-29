@@ -385,8 +385,8 @@ def test_get_prices_returns_only_latest_date(s3_client, warehouse_path):
 
 
 def test_save_fundamentals_writes_all_tables(
-    process_financials, s3_client, warehouse_path
-):
+        process_financials, s3_client, warehouse_path
+    ):
     process_financials.market_data = process_financials.process_market_data()
     process_financials.kpis = process_financials.process_kpis()
     (

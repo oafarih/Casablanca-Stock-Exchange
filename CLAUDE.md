@@ -16,8 +16,14 @@ uv sync                       # install deps from pyproject.toml / uv.lock (Pyth
 docker compose up -d --build  # bring up the object store + Dagster (required before running any scrape/extract/transform script)
 uv run pytest                 # run the test suite (mocked S3/duckdb, no docker/network needed)
 uv run ruff check .           # lint
-uv run ruff format .          # format
 ```
+
+Don't run `uv run ruff format .` or add it back to CI: this codebase intentionally indents
+multi-line function/method signatures one level deeper than `ruff format`'s default style (the
+parameter list at `def`'s indent + 8, the closing `) -> ReturnType:` at `def`'s indent + 4), and
+`ruff format` has no configuration knob for that — running it would reformat every multi-line
+signature back to single-indent. `ruff check` (the linter, not the formatter) doesn't flag this
+either way, since indentation rules (`E1xx`) aren't in this project's enabled rule set.
 
 `tests/` mirrors `src/` (`tests/storage/`, `tests/extract/`, `tests/scrape/`, `tests/transform/`,
 plus `tests/test_constants.py`). Storage/scrape/extract tests mock S3 with `moto` (`mock_aws`,

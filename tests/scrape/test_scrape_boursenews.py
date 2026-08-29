@@ -88,8 +88,8 @@ def test_existing_urls_returns_normalized_set():
 
 @responses.activate
 def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
-    s3_client, warehouse_path, fixtures_dir
-):
+        s3_client, warehouse_path, fixtures_dir
+    ):
     listing_html = (fixtures_dir / "boursenews_listing.html").read_text()
     article_html = (fixtures_dir / "boursenews_article.html").read_text()
 

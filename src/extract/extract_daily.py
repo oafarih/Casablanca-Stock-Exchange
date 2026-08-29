@@ -49,8 +49,8 @@ def get_text(pdf_source) -> dict[int, str]:
 
 
 def get_table_pages(
-    content: dict[int, str], titles: dict[str, list[str]]
-) -> dict[str, list[int]]:
+        content: dict[int, str], titles: dict[str, list[str]]
+    ) -> dict[str, list[int]]:
     table_pages: dict[str, list[int]] = {}
     for page_num, page_content in content.items():
         norm_content = page_content.lower().replace(" ", "").replace("-", "")
@@ -91,11 +91,11 @@ def _fr_int(tokens: list[str]) -> int:
 
 
 def _find_best_split(
-    middle: list[str],
-    decimal_tok: str,
-    price: float,
-    contracts: int,
-) -> tuple[int, float] | None:
+        middle: list[str],
+        decimal_tok: str,
+        price: float,
+        contracts: int,
+    ) -> tuple[int, float] | None:
     _decimal = re.compile(r"^\d+,\d+$")
     _integer = re.compile(r"^\d+$")
     candidates = []
@@ -213,10 +213,10 @@ def check_numeric_or_status(tok: str) -> bool:
 
 
 def clean_numeric_series(
-    series: pd.Series,
-    dash_replacement=None,
-    empty_to_nan: bool = False,
-) -> pd.Series:
+        series: pd.Series,
+        dash_replacement=None,
+        empty_to_nan: bool = False,
+    ) -> pd.Series:
     cleaned = series.str.replace(" ", "", regex=False).str.replace(
         ",", ".", regex=False
     )
@@ -228,8 +228,8 @@ def clean_numeric_series(
 
 
 def extract_capital_sector_par(
-    line: str, date: pd.DatetimeIndex
-) -> tuple[str | None, str | None, str | None]:
+        line: str, date: pd.DatetimeIndex
+    ) -> tuple[str | None, str | None, str | None]:
     tokens = line.split()
     for i, tok in enumerate(tokens):
         if tok in SECTORS and i > 0:

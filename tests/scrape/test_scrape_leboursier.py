@@ -173,8 +173,8 @@ def test_fetch_listing_candidates_stops_at_max_new(monkeypatch, fixtures_dir):
 
 
 def test_fetch_listing_candidates_skips_pages_that_fail_to_load(
-    monkeypatch, fixtures_dir
-):
+        monkeypatch, fixtures_dir
+    ):
     html = (fixtures_dir / "leboursier_listing.html").read_text()
     pages = {1: None, 2: html}
     monkeypatch.setattr(
@@ -245,8 +245,8 @@ def test_fetch_full_for_listings_records_error_on_http_failure():
 
 @responses.activate
 def test_fetch_full_for_listings_sleeps_between_articles_but_not_after_the_last(
-    fixtures_dir, monkeypatch
-):
+        fixtures_dir, monkeypatch
+    ):
     post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
     responses.add(
         responses.GET,
@@ -279,8 +279,8 @@ def test_fetch_full_for_listings_sleeps_between_articles_but_not_after_the_last(
 
 @responses.activate
 def test_fetch_full_for_listings_sleeps_after_error_when_not_last(
-    fixtures_dir, monkeypatch
-):
+        fixtures_dir, monkeypatch
+    ):
     post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
     responses.add(
         responses.GET, "https://medias24.com/wp-json/wp/v2/posts/222", status=500
@@ -314,8 +314,8 @@ def test_fetch_full_for_listings_sleeps_after_error_when_not_last(
 
 @responses.activate
 def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
-    s3_client, warehouse_path, fixtures_dir, monkeypatch
-):
+        s3_client, warehouse_path, fixtures_dir, monkeypatch
+    ):
     listing_html = (fixtures_dir / "leboursier_listing.html").read_text()
     post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
 
@@ -360,8 +360,8 @@ def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
 
 
 def test_run_auto_detects_last_page_when_end_page_is_none(
-    s3_client, warehouse_path, monkeypatch
-):
+        s3_client, warehouse_path, monkeypatch
+    ):
     monkeypatch.setattr(scrape_leboursier_module, "get_total_pages", lambda: 3)
     monkeypatch.setattr(
         scrape_leboursier_module, "fetch_listing_candidates", lambda **kwargs: []
@@ -384,8 +384,8 @@ def test_run_auto_detects_last_page_when_end_page_is_none(
 
 
 def test_run_returns_early_without_pushing_when_no_new_listings(
-    s3_client, warehouse_path, monkeypatch
-):
+        s3_client, warehouse_path, monkeypatch
+    ):
     monkeypatch.setattr(
         scrape_leboursier_module, "_load_listing_html", lambda page_num: ""
     )

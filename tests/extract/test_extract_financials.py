@@ -94,8 +94,8 @@ def test_ensure_tables_backfills_ingested_table_from_existing_statements():
 
 
 def test_extract_financials_is_idempotent_via_already_extracted(
-    s3_client, fixtures_dir
-):
+        s3_client, fixtures_dir
+    ):
     fixture_path = fixtures_dir / "tv_financials_sample.json"
     s3_client.put_object(
         Bucket="cse-scraped",

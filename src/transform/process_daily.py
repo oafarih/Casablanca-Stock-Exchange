@@ -189,8 +189,8 @@ class ProcessPrices:
         return pd.DataFrame(results)
 
     def _backdate_bonus_share_counts(
-        self, df: pd.DataFrame, bonus_events: pd.DataFrame
-    ) -> pd.DataFrame:
+            self, df: pd.DataFrame, bonus_events: pd.DataFrame
+        ) -> pd.DataFrame:
         if bonus_events.empty:
             return df
 
@@ -205,8 +205,8 @@ class ProcessPrices:
         return df
 
     def _process_bonus_share_events(
-        self, df: pd.DataFrame
-    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+            self, df: pd.DataFrame
+        ) -> tuple[pd.DataFrame, pd.DataFrame]:
         bonus_events = self._detect_bonus_share_events(df)
         df = self._backdate_bonus_share_counts(df, bonus_events)
         return df, bonus_events
@@ -227,11 +227,11 @@ class ProcessPrices:
 
     @staticmethod
     def _classify_event(
-        par_pct: float,
-        close_pct: float,
-        shares_pct: float,
-        tol: float = SPLIT_TOLERANCE,
-    ) -> tuple[str, float]:
+            par_pct: float,
+            close_pct: float,
+            shares_pct: float,
+            tol: float = SPLIT_TOLERANCE,
+        ) -> tuple[str, float]:
         par_ratio = 1 + par_pct
         shares_ratio = 1 + shares_pct
         capital_ratio = par_ratio * shares_ratio
@@ -247,12 +247,12 @@ class ProcessPrices:
         return "review", None
 
     def _flag_transient_share_changes(
-        self,
-        df: pd.DataFrame,
-        events: pd.DataFrame,
-        window: int = 5,
-        min_move: float = 0.02,
-    ) -> pd.DataFrame:
+            self,
+            df: pd.DataFrame,
+            events: pd.DataFrame,
+            window: int = 5,
+            min_move: float = 0.02,
+        ) -> pd.DataFrame:
         if events.empty:
             return events.assign(
                 Persists=pd.Series(dtype=bool), Reverted=pd.Series(dtype=bool)
@@ -302,8 +302,8 @@ class ProcessPrices:
         return events
 
     def _build_split_adjusted_par_value(
-        self, df: pd.DataFrame, events: pd.DataFrame
-    ) -> pd.DataFrame:
+            self, df: pd.DataFrame, events: pd.DataFrame
+        ) -> pd.DataFrame:
         df = df.sort_values(["Asset", "Date"]).copy()
         splits = events.loc[
             events["Event_Type"] == "split", ["Asset", "Date", "Split_Ratio"]
@@ -357,8 +357,8 @@ class ProcessPrices:
         return df.drop(columns=["Par_Value"])
 
     def _normalize_by_number_of_shares(
-        self, df: pd.DataFrame, bonus_events: pd.DataFrame
-    ) -> pd.DataFrame:
+            self, df: pd.DataFrame, bonus_events: pd.DataFrame
+        ) -> pd.DataFrame:
         bonus_assets = (
             list(bonus_events["Asset"].unique()) if not bonus_events.empty else []
         )
