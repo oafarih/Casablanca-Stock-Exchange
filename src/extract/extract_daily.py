@@ -22,6 +22,8 @@ from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import (
     already_ingested as warehouse_already_ingested,
+)
+from src.storage.warehouse import (
     ensure_ingested_table,
     mark_ingested,
     pull_warehouse,
@@ -504,7 +506,9 @@ def already_ingested(con, source_key: str) -> bool:
 def list_daily_pdf_keys(client) -> list[str]:
     keys: list[str] = []
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix=DAILY_BULLETINS_PREFIX):
+    for page in paginator.paginate(
+        Bucket=BUCKET_SCRAPED, Prefix=DAILY_BULLETINS_PREFIX
+    ):
         for obj in page.get("Contents", []):
             if obj["Key"].endswith(".pdf"):
                 keys.append(obj["Key"])
@@ -550,7 +554,9 @@ def main() -> None:
     client = get_client()
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
-    con = duckdb.connect(str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb"))
+    con = duckdb.connect(
+        str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
+    )
     ensure_tables(con)
 
     keys = list_daily_pdf_keys(client)
