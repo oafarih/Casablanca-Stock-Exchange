@@ -80,6 +80,26 @@ def test_extract_financials_returns_false_when_no_matching_block(s3_client):
     con.close()
 
 
+def test_ensure_tables_backfills_ingested_table_from_existing_statements():
+    # Simulates a pre-existing production warehouse populated before the
+    # _ingested_financials table existed: rows already sit in
+    # fact_financials_statements, but mark_ingested()/extract_financials()
+    # were never called for that symbol in this process.
+    con = duckdb.connect(":memory:")
+    ensure_tables(con)
+    con.execute(
+        "INSERT INTO fact_financials_statements VALUES ('IAM', '2023', 'total_revenue', 1000.0)"
+    )
+
+    # Re-running ensure_tables (as main() does on every invocation) must
+    # backfill the ingestion tracker from the data already present, so the
+    # symbol isn't re-extracted and duplicated.
+    ensure_tables(con)
+
+    assert already_extracted(con, "IAM") is True
+    con.close()
+
+
 def test_extract_financials_is_idempotent_via_already_extracted(
     s3_client, fixtures_dir
 ):

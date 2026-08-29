@@ -65,6 +65,11 @@ def ensure_tables(con) -> None:
         )
     """)
     ensure_ingested_table(con, INGESTED_FINANCIALS_TABLE)
+    con.execute(f"""
+        INSERT INTO {INGESTED_FINANCIALS_TABLE} (source_key)
+        SELECT DISTINCT Symbol FROM {FACT_FINANCIALS_STATEMENTS}
+        ON CONFLICT (source_key) DO NOTHING
+    """)
 
 
 def already_extracted(con, symbol: str) -> bool:
