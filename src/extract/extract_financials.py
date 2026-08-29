@@ -9,6 +9,8 @@ from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import (
     already_ingested as warehouse_already_ingested,
+)
+from src.storage.warehouse import (
     ensure_ingested_table,
     mark_ingested,
     pull_warehouse,
@@ -19,7 +21,7 @@ WAREHOUSE_NAME = "tv_financials"
 FACT_FINANCIALS_STATEMENTS = "fact_financials_statements"
 FACT_FINANCIALS_DIVIDENDS = "fact_financials_dividends"
 TV_FINANCIALS_PREFIX = "tv_financials/"
-TV_FINANCIALS_KEY = lambda symbol: f"{TV_FINANCIALS_PREFIX}{symbol}.json"  # noqa: E731
+TV_FINANCIALS_KEY = lambda symbol: f"{TV_FINANCIALS_PREFIX}{symbol}.json"
 INGESTED_FINANCIALS_TABLE = "_ingested_financials"
 
 logger = logging.getLogger(__name__)
@@ -159,7 +161,9 @@ def main() -> None:
                 logger.info(f"Extracted {symbol}")
                 extracted += 1
             else:
-                logger.warning(f"{symbol}: no matching financial_data block found, skipped.")
+                logger.warning(
+                    f"{symbol}: no matching financial_data block found, skipped."
+                )
         except Exception:
             logger.exception(f"Failed to extract {symbol}")
 
