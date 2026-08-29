@@ -1,6 +1,12 @@
 import duckdb
 
-from src.storage.warehouse import pull_warehouse, push_warehouse
+from src.storage.warehouse import (
+    already_ingested,
+    ensure_ingested_table,
+    mark_ingested,
+    pull_warehouse,
+    push_warehouse,
+)
 
 
 def _write_local_duckdb(path, value):
@@ -64,3 +70,41 @@ def test_push_pull_with_key_override(s3_client, warehouse_path):
     local_path.unlink()
     pull_warehouse(s3_client, "news", "cse-scraped", key="news/boursenews.duckdb")
     assert _read_local_duckdb(local_path) == 7
+
+
+def test_ensure_ingested_table_is_idempotent():
+    con = duckdb.connect(":memory:")
+    ensure_ingested_table(con, "_ingested_test", {"report_date": "DATE"})
+    ensure_ingested_table(con, "_ingested_test", {"report_date": "DATE"})
+    tables = {row[0] for row in con.execute("SHOW TABLES").fetchall()}
+    assert "_ingested_test" in tables
+    con.close()
+
+
+def test_ensure_ingested_table_without_extra_cols():
+    con = duckdb.connect(":memory:")
+    ensure_ingested_table(con, "_ingested_plain")
+    mark_ingested(con, "_ingested_plain", "key-1")
+    assert already_ingested(con, "_ingested_plain", "key-1") is True
+    con.close()
+
+
+def test_mark_ingested_and_already_ingested_round_trip():
+    con = duckdb.connect(":memory:")
+    ensure_ingested_table(con, "_ingested_test", {"report_date": "DATE"})
+    assert already_ingested(con, "_ingested_test", "key-1") is False
+    mark_ingested(con, "_ingested_test", "key-1", report_date="2025-01-01")
+    assert already_ingested(con, "_ingested_test", "key-1") is True
+    con.close()
+
+
+def test_mark_ingested_ignores_duplicate_source_key():
+    con = duckdb.connect(":memory:")
+    ensure_ingested_table(con, "_ingested_test")
+    mark_ingested(con, "_ingested_test", "key-1")
+    mark_ingested(con, "_ingested_test", "key-1")
+    count = con.execute(
+        "SELECT COUNT(*) FROM _ingested_test WHERE source_key = 'key-1'"
+    ).fetchone()[0]
+    assert count == 1
+    con.close()
