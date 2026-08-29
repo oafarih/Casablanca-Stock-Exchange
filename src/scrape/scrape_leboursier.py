@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 
@@ -12,11 +13,19 @@ from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
 from src.constants import BUCKET_SCRAPED, HEADERS_MEDIAS24, ROOT_PATH
+from src.logging_config import setup_logging
 from src.storage.client import get_client
-from src.storage.warehouse import pull_warehouse, push_warehouse
+from src.storage.warehouse import (
+    ensure_ingested_table,
+    mark_ingested,
+    pull_warehouse,
+    push_warehouse,
+)
 
 LEBOURSIER_WAREHOUSE_NAME = "leboursier"
 LEBOURSIER_KEY = "news/leboursier.duckdb"
+ARTICLES_TABLE = "articles"
+INGESTED_ARTICLES_TABLE = "_ingested_articles"
 ARTICLE_COLUMNS = [
     "url",
     "post_id",
@@ -42,10 +51,12 @@ POST_ID_RE = re.compile(r"-(\d+)/?$")
 
 PAGE_LOAD_WAIT = 4.0
 
+logger = logging.getLogger(__name__)
+
 
 def ensure_articles_table(con) -> None:
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS articles (
+    con.execute(f"""
+        CREATE TABLE IF NOT EXISTS {ARTICLES_TABLE} (
             url VARCHAR PRIMARY KEY,
             post_id BIGINT,
             category VARCHAR,
@@ -61,10 +72,11 @@ def ensure_articles_table(con) -> None:
             error VARCHAR
         )
     """)
+    ensure_ingested_table(con, INGESTED_ARTICLES_TABLE)
 
 
 def existing_urls(con) -> set[str]:
-    rows = con.execute("SELECT url FROM articles").fetchall()
+    rows = con.execute(f"SELECT url FROM {ARTICLES_TABLE}").fetchall()
     return {normalize_url(r[0]) for r in rows}
 
 
@@ -77,9 +89,11 @@ def insert_articles(con, articles: list[dict]) -> int:
         return 0
     rows = [normalize_article_record(a) for a in articles]
     df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841 (referenced by name in the SQL string below)
-    before = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
-    con.execute("INSERT INTO articles SELECT * FROM df ON CONFLICT (url) DO NOTHING")
-    after = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+    before = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
+    con.execute(
+        f"INSERT INTO {ARTICLES_TABLE} SELECT * FROM df ON CONFLICT (url) DO NOTHING"
+    )
+    after = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
     return after - before
 
 
@@ -127,8 +141,10 @@ def _load_listing_html(page_num: int) -> str | None:
         try:
             driver = setup_driver()
             break
-        except WebDriverException as exc:
-            print(f"ERROR launching Chrome for {url}, attempt {attempt + 1}/3: {exc}")
+        except WebDriverException:
+            logger.exception(
+                f"ERROR launching Chrome for {url}, attempt {attempt + 1}/3"
+            )
             time.sleep(3)
     if driver is None:
         return None
@@ -136,8 +152,8 @@ def _load_listing_html(page_num: int) -> str | None:
         driver.get(url)
         time.sleep(PAGE_LOAD_WAIT)
         return driver.page_source
-    except WebDriverException as exc:
-        print(f"ERROR loading {url}: {exc}")
+    except WebDriverException:
+        logger.exception(f"ERROR loading {url}")
         return None
     finally:
         driver.quit()
@@ -225,9 +241,9 @@ def fetch_listing_candidates(
         if max_new is not None and len(candidates) >= max_new:
             break
 
-        print(f"[listing {idx}] page {page_num} … ", end="", flush=True)
         html = _load_listing_html(page_num)
         if html is None:
+            logger.warning(f"[listing {idx}] page {page_num} failed to load, skipping")
             continue
 
         rows = parse_listing_page(html)
@@ -241,7 +257,10 @@ def fetch_listing_candidates(
             if max_new is not None and len(candidates) >= max_new:
                 break
 
-        print(f"{len(rows)} rows, +{new_on_page} new (queue: {len(candidates)})")
+        logger.debug(
+            f"[listing {idx}] page {page_num}: {len(rows)} rows, "
+            f"+{new_on_page} new (queue: {len(candidates)})"
+        )
 
         if page_num < hi - 1:
             time.sleep(delay)
@@ -315,10 +334,11 @@ def fetch_full_for_listings(
     for i, row in enumerate(listings, start=1):
         url = row["url"]
         post_id = extract_post_id(url)
-        print(f"[article {i}/{total}] {url} … ", end="", flush=True)
 
         if post_id is None:
-            print("ERROR: could not extract post id from URL")
+            logger.warning(
+                f"[article {i}/{total}] {url}: could not extract post id from URL"
+            )
             err = merge_listing_into_article(
                 {"url": url, "error": "could not extract post id from URL"}, row
             )
@@ -334,7 +354,7 @@ def fetch_full_for_listings(
             r.raise_for_status()
             data = r.json()
         except (requests.RequestException, ValueError) as exc:
-            print(f"ERROR: {exc}")
+            logger.exception(f"[article {i}/{total}] {url} failed")
             err = merge_listing_into_article({"url": url, "error": str(exc)}, row)
             results.append(err)
             if i < total:
@@ -345,7 +365,7 @@ def fetch_full_for_listings(
         merged = merge_listing_into_article(article, row)
         results.append(merged)
         preview = article["title"][:60] if article.get("title") else "(no title)"
-        print(f"OK [{preview}]")
+        logger.debug(f"[article {i}/{total}] {url}: OK [{preview}]")
 
         if i < total:
             time.sleep(delay)
@@ -372,13 +392,13 @@ def run(
     ensure_articles_table(con)
 
     have = existing_urls(con)
-    print(f"Already stored (by URL): {len(have)}")
+    logger.info(f"{len(have)} article(s) already ingested.")
 
     last_page = end_page
     if scrape_all_pages or last_page is None:
-        print("Detecting pagination …")
+        logger.info("Detecting pagination …")
         last_page = get_total_pages()
-        print(f"Last listing page: {last_page}")
+        logger.info(f"Last listing page: {last_page}")
 
     assert last_page is not None
 
@@ -392,23 +412,31 @@ def run(
     )
 
     if not listings:
-        print("No new articles to fetch (all URLs on listing run were already saved).")
+        logger.info(
+            "No new articles to fetch (all URLs on listing run were already saved)."
+        )
         con.close()
         return
 
-    print(f"\nFetching full text for {len(listings)} new article(s) …\n")
+    logger.info(f"Fetching full text for {len(listings)} new article(s) …")
     session = requests.Session()
     fetched = fetch_full_for_listings(session, listings, delay=article_delay)
     inserted = insert_articles(con, fetched)
+    for row in fetched:
+        mark_ingested(con, INGESTED_ARTICLES_TABLE, normalize_url(row["url"]))
     con.close()
 
     push_warehouse(
         client, LEBOURSIER_WAREHOUSE_NAME, BUCKET_SCRAPED, key=LEBOURSIER_KEY
     )
-    print(f"\nInserted {inserted} new article(s) -> {BUCKET_SCRAPED}/{LEBOURSIER_KEY}")
+    logger.info(
+        f"Inserted {inserted} new article(s), marked {len(fetched)} as ingested "
+        f"-> {BUCKET_SCRAPED}/{LEBOURSIER_KEY}"
+    )
 
 
 def main() -> None:
+    setup_logging("scrape_leboursier")
     SCRAPE_ALL = False
     MAX_NEW_ARTICLES = 130
     START_PAGE = 1
