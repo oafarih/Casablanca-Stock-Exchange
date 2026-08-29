@@ -9,6 +9,15 @@ LOG_DIR = ROOT_PATH / "logs"
 MAX_BYTES = 5 * 1024 * 1024
 BACKUP_COUNT = 3
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+NOISY_LOGGERS = (
+    "boto3",
+    "botocore",
+    "s3transfer",
+    "urllib3",
+    "pdfminer",
+    "selenium",
+    "webdriver_manager",
+)
 
 
 def setup_logging(name: str) -> None:
@@ -34,3 +43,6 @@ def setup_logging(name: str) -> None:
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)
+
+    for noisy_logger in NOISY_LOGGERS:
+        logging.getLogger(noisy_logger).setLevel(logging.WARNING)

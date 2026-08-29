@@ -52,3 +52,13 @@ def test_setup_logging_honors_log_level_env_var(monkeypatch):
     ]
     assert len(console_handlers) == 1
     assert console_handlers[0].level == logging.DEBUG
+
+
+def test_setup_logging_silences_noisy_third_party_loggers():
+    _clear_root_handlers()
+
+    setup_logging("test_script")
+
+    assert logging.getLogger("botocore").level == logging.WARNING
+    assert logging.getLogger("urllib3").level == logging.WARNING
+    assert logging.getLogger("pdfminer").level == logging.WARNING
