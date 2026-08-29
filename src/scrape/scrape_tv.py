@@ -1,4 +1,5 @@
 import io
+import logging
 import time
 
 import duckdb
@@ -7,8 +8,11 @@ from botocore.exceptions import ClientError
 from tvDatafeed import Interval, TvDatafeed
 
 from src.constants import BUCKET_READY, ROOT_PATH
+from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
+
+logger = logging.getLogger(__name__)
 
 
 def tv_get_hist(
@@ -33,20 +37,20 @@ def tv_get_hist(
                             df[col] = pd.to_numeric(df[col], errors="coerce")
                     df = df.dropna(subset=required_columns)
                 return df
-        except Exception as e:
-            print(
-                f"tv.get_hist() exception for symbol={symbol}, exchange={exchange},"
-                f" attempt {attempt + 1}/{max_retries}: {e}\nRetrying in {wait_seconds} seconds..."
+        except Exception:
+            logger.exception(
+                f"tv.get_hist() exception for symbol={symbol}, exchange={exchange}, "
+                f"attempt {attempt + 1}/{max_retries}. Retrying in {wait_seconds} seconds..."
             )
             time.sleep(wait_seconds)
             continue
 
-        print(
+        logger.warning(
             f"tv.get_hist() returned None for symbol={symbol} exchange={exchange}, "
             f"attempt {attempt + 1}/{max_retries}. Retrying in {wait_seconds} seconds..."
         )
         time.sleep(wait_seconds)
-    print(
+    logger.warning(
         f"tv.get_hist() repeatedly failed for symbol={symbol}, exchange={exchange}. Giving up."
     )
     return None
@@ -121,7 +125,9 @@ def fetch_symbol(
         tv, symbol=symbol, exchange=exchange, interval=Interval.in_daily, n_bars=n_bars
     )
     if df is None or df.empty:
-        print(f"Failed to retrieve data for {symbol} after several retries. Skipping.")
+        logger.warning(
+            f"Failed to retrieve data for {symbol} after several retries. Skipping."
+        )
         return False
 
     if "symbol" in df.columns:
@@ -154,6 +160,7 @@ def fetch_symbol(
 
 
 def main():
+    setup_logging("scrape_tv")
     WAREHOUSE_NAME = "tv_ohlcv"
     TYPE_INFO = {
         "stocks": "fact_stock_ohlcv",
@@ -191,7 +198,7 @@ def main():
         if type_ not in TYPE_INFO:
             continue
 
-        print(asset)
+        logger.info(f"Fetching {asset}")
         wrote = fetch_symbol(
             tv, con, TYPE_INFO[type_], exchange, symbol, asset, col_rename
         )
@@ -203,7 +210,7 @@ def main():
     if changed:
         push_warehouse(client, WAREHOUSE_NAME, BUCKET_READY)
     else:
-        print("Nothing new — warehouse file not re-uploaded.")
+        logger.info("Nothing new — warehouse file not re-uploaded.")
 
 
 if __name__ == "__main__":
