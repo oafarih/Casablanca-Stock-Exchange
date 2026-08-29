@@ -12,6 +12,12 @@ from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
 
+WAREHOUSE_NAME = "tv_ohlcv"
+TYPE_INFO = {
+    "stocks": "fact_stock_ohlcv",
+    "indices": "fact_index_ohlcv",
+}
+
 logger = logging.getLogger(__name__)
 
 
@@ -161,11 +167,6 @@ def fetch_symbol(
 
 def main():
     setup_logging("scrape_tv")
-    WAREHOUSE_NAME = "tv_ohlcv"
-    TYPE_INFO = {
-        "stocks": "fact_stock_ohlcv",
-        "indices": "fact_index_ohlcv",
-    }
     col_rename = {
         "datetime": "Time",
         "open": "Open",
