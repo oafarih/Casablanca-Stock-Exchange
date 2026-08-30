@@ -50,7 +50,7 @@ def setup_logging(name: str, max_files: int = DEFAULT_MAX_LOG_FILES) -> None:
     _prune_old_log_files(script_log_dir, max_files)
 
     log_file = script_log_dir / datetime.now().strftime(LOG_FILENAME_FORMAT)  # noqa: DTZ005
-    file_handler = logging.FileHandler(log_file)
+    file_handler = logging.FileHandler(log_file, encoding="utf-8")
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)

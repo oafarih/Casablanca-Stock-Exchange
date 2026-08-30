@@ -1,6 +1,6 @@
 import logging
-import re
 import time
+from urllib.parse import urlparse
 
 import duckdb
 import pandas as pd
@@ -44,10 +44,7 @@ ARTICLE_COLUMNS = [
 
 LISTING_URL_TMPL = "https://medias24.com/categorie/leboursier/page/{page}/"
 REST_FIELDS = "id,date,link,title,excerpt,content,categories,tags,_links,_embedded"
-REST_URL_TMPL = (
-    "https://medias24.com/wp-json/wp/v2/posts/{id}?_embed=1&_fields=" + REST_FIELDS
-)
-POST_ID_RE = re.compile(r"-(\d+)/?$")
+REST_URL = "https://medias24.com/wp-json/wp/v2/posts"
 
 PAGE_LOAD_WAIT = 4.0
 
@@ -256,9 +253,9 @@ def fetch_listing_candidates(
     return candidates
 
 
-def extract_post_id(url: str) -> int | None:
-    m = POST_ID_RE.search(url.rstrip("/"))
-    return int(m.group(1)) if m else None
+def extract_slug(url: str) -> str | None:
+    path = urlparse(url).path.strip("/")
+    return path.rsplit("/", 1)[-1] if path else None
 
 
 def _strip_html_to_text(html: str) -> str:
@@ -320,14 +317,12 @@ def fetch_full_for_listings(
 
     for i, row in enumerate(listings, start=1):
         url = row["url"]
-        post_id = extract_post_id(url)
+        slug = extract_slug(url)
 
-        if post_id is None:
-            logger.warning(
-                f"[article {i}/{total}] {url}: could not extract post id from URL"
-            )
+        if slug is None:
+            logger.warning(f"[article {i}/{total}] {url}: could not extract slug from URL")
             err = merge_listing_into_article(
-                {"url": url, "error": "could not extract post id from URL"}, row
+                {"url": url, "error": "could not extract slug from URL"}, row
             )
             results.append(err)
             if i < total:
@@ -336,10 +331,13 @@ def fetch_full_for_listings(
 
         try:
             r = session.get(
-                REST_URL_TMPL.format(id=post_id), headers=HEADERS_MEDIAS24, timeout=15
+                REST_URL,
+                params={"slug": slug, "_embed": 1, "_fields": REST_FIELDS},
+                headers=HEADERS_MEDIAS24,
+                timeout=15,
             )
             r.raise_for_status()
-            data = r.json()
+            matches = r.json()
         except (requests.RequestException, ValueError) as exc:
             logger.exception(f"[article {i}/{total}] {url} failed")
             err = merge_listing_into_article({"url": url, "error": str(exc)}, row)
@@ -348,7 +346,17 @@ def fetch_full_for_listings(
                 time.sleep(delay)
             continue
 
-        article = parse_article(data)
+        if not matches:
+            logger.warning(f"[article {i}/{total}] {url}: no post found for slug '{slug}'")
+            err = merge_listing_into_article(
+                {"url": url, "error": f"no post found for slug '{slug}'"}, row
+            )
+            results.append(err)
+            if i < total:
+                time.sleep(delay)
+            continue
+
+        article = parse_article(matches[0])
         merged = merge_listing_into_article(article, row)
         results.append(merged)
         preview = article["title"][:60] if article.get("title") else "(no title)"

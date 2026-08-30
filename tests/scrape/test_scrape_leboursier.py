@@ -3,12 +3,13 @@ import json
 import duckdb
 import requests
 import responses
+from responses import matchers
 
 import src.scrape.scrape_leboursier as scrape_leboursier_module
 from src.scrape.scrape_leboursier import (
     ensure_articles_table,
     existing_urls,
-    extract_post_id,
+    extract_slug,
     fetch_full_for_listings,
     fetch_listing_candidates,
     insert_articles,
@@ -46,13 +47,13 @@ def test_parse_listing_page_skips_cards_without_a_link():
     assert parse_listing_page(html) == []
 
 
-def test_extract_post_id_parses_trailing_number():
+def test_extract_slug_returns_last_path_segment():
     url = "https://medias24.com/2025/01/12/attijariwafa-bank-resultats-2025-123456/"
-    assert extract_post_id(url) == 123456
+    assert extract_slug(url) == "attijariwafa-bank-resultats-2025-123456"
 
 
-def test_extract_post_id_returns_none_without_trailing_number():
-    assert extract_post_id("https://medias24.com/categorie/leboursier/") is None
+def test_extract_slug_returns_none_for_url_without_path():
+    assert extract_slug("https://medias24.com/") is None
 
 
 def test_parse_article_extracts_fields_from_rest_payload(fixtures_dir):
@@ -195,9 +196,14 @@ def test_fetch_full_for_listings_uses_wp_rest_api(fixtures_dir):
     post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
     responses.add(
         responses.GET,
-        "https://medias24.com/wp-json/wp/v2/posts/123456",
-        json=post_data,
+        "https://medias24.com/wp-json/wp/v2/posts",
+        json=[post_data],
         status=200,
+        match=[
+            matchers.query_param_matcher(
+                {"slug": "attijariwafa-bank-resultats-2025-123456"}, strict_match=False
+            )
+        ],
     )
 
     listings = [
@@ -219,21 +225,35 @@ def test_fetch_full_for_listings_uses_wp_rest_api(fixtures_dir):
 
 
 @responses.activate
-def test_fetch_full_for_listings_records_error_when_post_id_missing():
-    listings = [
-        {"url": "https://medias24.com/categorie/leboursier/", "title_listing": "x"}
-    ]
+def test_fetch_full_for_listings_records_error_when_slug_missing():
+    listings = [{"url": "https://medias24.com/", "title_listing": "x"}]
     session = requests.Session()
     results = fetch_full_for_listings(session, listings, delay=0)
 
     assert len(results) == 1
-    assert results[0]["error"] == "could not extract post id from URL"
+    assert results[0]["error"] == "could not extract slug from URL"
+
+
+@responses.activate
+def test_fetch_full_for_listings_records_error_when_slug_not_found():
+    responses.add(
+        responses.GET,
+        "https://medias24.com/wp-json/wp/v2/posts",
+        json=[],
+        status=200,
+    )
+    listings = [{"url": "https://medias24.com/some-slug/"}]
+    session = requests.Session()
+    results = fetch_full_for_listings(session, listings, delay=0)
+
+    assert len(results) == 1
+    assert results[0]["error"] == "no post found for slug 'some-slug'"
 
 
 @responses.activate
 def test_fetch_full_for_listings_records_error_on_http_failure():
     responses.add(
-        responses.GET, "https://medias24.com/wp-json/wp/v2/posts/123456", status=500
+        responses.GET, "https://medias24.com/wp-json/wp/v2/posts", status=500
     )
     listings = [{"url": "https://medias24.com/x-123456/"}]
     session = requests.Session()
@@ -250,14 +270,8 @@ def test_fetch_full_for_listings_sleeps_between_articles_but_not_after_the_last(
     post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
     responses.add(
         responses.GET,
-        "https://medias24.com/wp-json/wp/v2/posts/111",
-        json=post_data,
-        status=200,
-    )
-    responses.add(
-        responses.GET,
-        "https://medias24.com/wp-json/wp/v2/posts/222",
-        json=post_data,
+        "https://medias24.com/wp-json/wp/v2/posts",
+        json=[post_data],
         status=200,
     )
 
@@ -283,12 +297,12 @@ def test_fetch_full_for_listings_sleeps_after_error_when_not_last(
     ):
     post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
     responses.add(
-        responses.GET, "https://medias24.com/wp-json/wp/v2/posts/222", status=500
+        responses.GET, "https://medias24.com/wp-json/wp/v2/posts", status=500
     )
     responses.add(
         responses.GET,
-        "https://medias24.com/wp-json/wp/v2/posts/333",
-        json=post_data,
+        "https://medias24.com/wp-json/wp/v2/posts",
+        json=[post_data],
         status=200,
     )
 
@@ -298,7 +312,7 @@ def test_fetch_full_for_listings_sleeps_after_error_when_not_last(
     )
 
     listings = [
-        {"url": "https://medias24.com/no-post-id/"},
+        {"url": "https://medias24.com/"},
         {"url": "https://medias24.com/x-222/"},
         {"url": "https://medias24.com/y-333/"},
     ]
@@ -306,7 +320,7 @@ def test_fetch_full_for_listings_sleeps_after_error_when_not_last(
     results = fetch_full_for_listings(session, listings, delay=0.25)
 
     assert len(results) == 3
-    assert results[0]["error"] == "could not extract post id from URL"
+    assert results[0]["error"] == "could not extract slug from URL"
     assert results[1]["error"]
     assert "title" in results[2]
     assert sleep_calls == [0.25, 0.25]
@@ -325,19 +339,31 @@ def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
 
     responses.add(
         responses.GET,
-        "https://medias24.com/wp-json/wp/v2/posts/123456",
-        json=post_data,
+        "https://medias24.com/wp-json/wp/v2/posts",
+        json=[post_data],
         status=200,
+        match=[
+            matchers.query_param_matcher(
+                {"slug": "attijariwafa-bank-resultats-2025-123456"}, strict_match=False
+            )
+        ],
     )
     responses.add(
         responses.GET,
-        "https://medias24.com/wp-json/wp/v2/posts/654321",
-        json={
-            **post_data,
-            "id": 654321,
-            "link": "https://medias24.com/2025/01/13/bcp-dividende-2025-654321/",
-        },
+        "https://medias24.com/wp-json/wp/v2/posts",
+        json=[
+            {
+                **post_data,
+                "id": 654321,
+                "link": "https://medias24.com/2025/01/13/bcp-dividende-2025-654321/",
+            }
+        ],
         status=200,
+        match=[
+            matchers.query_param_matcher(
+                {"slug": "bcp-dividende-2025-654321"}, strict_match=False
+            )
+        ],
     )
 
     run(
