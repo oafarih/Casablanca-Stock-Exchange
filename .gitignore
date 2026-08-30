@@ -24,9 +24,6 @@ uv.lock
 data/
 logs/
 
-# Plots
-plot/
-
 # Credentials
 .env
 

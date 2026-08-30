@@ -12,11 +12,9 @@ from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
 
-WAREHOUSE_NAME = "tv_ohlcv"
-TYPE_INFO = {
-    "stocks": "fact_stock_ohlcv",
-    "indices": "fact_index_ohlcv",
-}
+WAREHOUSE_NAME = "ohlcv"
+FACT_STOCK = "fact_stock"
+FACT_INDEX = "fact_index"
 
 logger = logging.getLogger(__name__)
 
@@ -81,22 +79,22 @@ def load_info_csv(client) -> pd.DataFrame:
 def ensure_table(con, table: str) -> None:
     con.execute(f"""
         CREATE TABLE IF NOT EXISTS {table} (
-            Symbol VARCHAR,
-            Exchange VARCHAR,
-            Asset VARCHAR,
-            Time DATE,
-            Open DOUBLE,
-            High DOUBLE,
-            Low DOUBLE,
-            Close DOUBLE,
-            Volume DOUBLE
+            symbol VARCHAR,
+            exchange VARCHAR,
+            asset VARCHAR,
+            time DATE,
+            open DOUBLE,
+            high DOUBLE,
+            low DOUBLE,
+            close DOUBLE,
+            volume DOUBLE
         )
     """)
 
 
 def latest_date_for_symbol(con, table: str, symbol: str):
     row = con.execute(
-        f"SELECT MAX(Time) FROM {table} WHERE Symbol = ?", [symbol]
+        f"SELECT MAX(time) FROM {table} WHERE symbol = ?", [symbol]
     ).fetchone()
     return row[0] if row else None
 
@@ -104,10 +102,10 @@ def latest_date_for_symbol(con, table: str, symbol: str):
 def upsert_symbol_data(con, table: str, symbol: str, df: pd.DataFrame) -> bool:
     if df.empty:
         return False
-    times = df["Time"].tolist()
+    times = df["time"].tolist()
     placeholders = ",".join(["?"] * len(times))
     con.execute(
-        f"DELETE FROM {table} WHERE Symbol = ? AND Time IN ({placeholders})",
+        f"DELETE FROM {table} WHERE symbol = ? AND time IN ({placeholders})",
         [symbol, *times],
     )
     con.execute(f"INSERT INTO {table} SELECT * FROM df")
@@ -142,23 +140,23 @@ def fetch_symbol(
         df = df.reset_index()
 
     df = df.rename(columns=col_rename)
-    df["Time"] = pd.to_datetime(df["Time"]).dt.date
-    df = df.drop_duplicates(subset=["Time"]).sort_values("Time")
+    df["time"] = pd.to_datetime(df["time"]).dt.date
+    df = df.drop_duplicates(subset=["time"]).sort_values("time")
 
-    df["Symbol"] = symbol
-    df["Exchange"] = exchange
-    df["Asset"] = asset
+    df["symbol"] = symbol
+    df["exchange"] = exchange
+    df["asset"] = asset
     df = df[
         [
-            "Symbol",
-            "Exchange",
-            "Asset",
-            "Time",
-            "Open",
-            "High",
-            "Low",
-            "Close",
-            "Volume",
+            "symbol",
+            "exchange",
+            "asset",
+            "time",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
         ]
     ]
 
@@ -166,14 +164,14 @@ def fetch_symbol(
 
 
 def main():
-    setup_logging("scrape_tv")
+    setup_logging("scrape_ohlcv")
     col_rename = {
-        "datetime": "Time",
-        "open": "Open",
-        "high": "High",
-        "low": "Low",
-        "close": "Close",
-        "volume": "Volume",
+        "datetime": "time",
+        "open": "open",
+        "high": "high",
+        "low": "low",
+        "close": "close",
+        "volume": "volume",
     }
 
     client = get_client()
@@ -183,25 +181,29 @@ def main():
     con = duckdb.connect(
         str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
     )
-    for table in TYPE_INFO.values():
-        ensure_table(con, table)
+    ensure_table(con, FACT_STOCK)
+    ensure_table(con, FACT_INDEX)
 
     changed = False
 
     tv = TvDatafeed()
 
     for info in df_info.to_dict(orient="records"):
-        exchange = info["Exchange"]
-        symbol = info["Symbol"]
-        type_ = info["Type"]
-        asset = info["Asset"]
+        exchange = info["exchange"]
+        symbol = info["symbol"]
+        type_ = info["type"]
+        asset = info["asset"]
 
-        if type_ not in TYPE_INFO:
+        if type_ == "stock":
+            table = FACT_STOCK
+        elif type_ == "index":
+            table = FACT_INDEX
+        else:
             continue
 
         logger.info(f"Fetching {asset}")
         wrote = fetch_symbol(
-            tv, con, TYPE_INFO[type_], exchange, symbol, asset, col_rename
+            tv, con, table, exchange, symbol, asset, col_rename
         )
         changed = changed or wrote
         time.sleep(2.0)

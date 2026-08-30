@@ -14,13 +14,13 @@ all_assets = load_assets_from_modules([assets])
 daily_job = define_asset_job(
     name="daily_pipeline",
     selection=AssetSelection.assets(
-        assets.scrape_cse,
-        assets.scrape_tv,
+        assets.scrape_reports,
+        assets.scrape_ohlcv,
         assets.scrape_boursenews,
         assets.scrape_leboursier,
-        assets.extract_daily,
-        assets.process_daily,
-        assets.process_financials,
+        assets.extract_reports,
+        assets.process_market,
+        assets.process_fundamental,
     ),
 )
 

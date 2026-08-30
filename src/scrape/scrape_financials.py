@@ -14,7 +14,7 @@ from src.constants import BUCKET_READY, BUCKET_SCRAPED, WEBSOCKET_INTERCEPT
 from src.logging_config import setup_logging
 from src.storage.client import get_client
 
-TV_FINANCIALS_KEY = lambda symbol: f"tv_financials/{symbol.split('-')[-1]}.json"
+FINANCIALS_KEY = lambda symbol: f"financials/{symbol.split('-')[-1]}.json"
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +22,9 @@ logger = logging.getLogger(__name__)
 def get_symbols(client) -> list[str]:
     info_bytes = client.get_object(Bucket=BUCKET_READY, Key="info.csv")["Body"].read()
     df_info = pd.read_csv(io.BytesIO(info_bytes))
-    df_info = df_info.loc[df_info["Type"] == "stocks"]
-    df_info["Exchange-Symbol"] = df_info["Exchange"] + "-" + df_info["Symbol"]
-    return df_info["Exchange-Symbol"].to_list()
+    df_info = df_info.loc[df_info["type"] == "stock"]
+    df_info["exchange-symbol"] = df_info["exchange"] + "-" + df_info["symbol"]
+    return df_info["exchange-symbol"].to_list()
 
 
 def setup_driver():
@@ -52,7 +52,7 @@ def setup_driver():
 
 
 def get_financials(client, driver, symbol: str) -> list:
-    key = TV_FINANCIALS_KEY(symbol)
+    key = FINANCIALS_KEY(symbol)
 
     url = f"https://www.tradingview.com/symbols/{symbol}"
     logger.info(f"-> Loading: {url}")

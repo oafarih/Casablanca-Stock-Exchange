@@ -1,0 +1,346 @@
+import duckdb
+import pandas as pd
+import pytest
+
+from src.transform.process_market import ProcessMarket
+
+DATES = ["2025-01-13", "2025-01-14", "2025-01-15"]
+
+
+@pytest.fixture
+def process_market():
+    df_info = pd.DataFrame(
+        [
+            {
+                "asset": "AFRIQUIA GAZ",
+                "symbol": "GAZ",
+                "sector": "Petrole",
+                "sector_abbreviation": "PEG",
+            },
+            {
+                "asset": "ATTIJARIWAFA BANK",
+                "symbol": "ATW",
+                "sector": "Banques",
+                "sector_abbreviation": "BAN",
+            },
+            {
+                "asset": "AUTO HALL",
+                "symbol": "ATH",
+                "sector": "Distributeurs",
+                "sector_abbreviation": "DIS",
+            },
+        ]
+    )
+
+    df_prices = pd.DataFrame(
+        [
+            {
+                "asset": "AFRIQUIA GAZ",
+                "sector_abbreviation": "PEG",
+                "date": DATES[0],
+                "par_value": 100,
+                "number_of_shares": 2_000_000,
+                "open": 500,
+                "high": 505,
+                "low": 495,
+                "close": 500,
+                "best_bid": 499,
+                "best_offer": 501,
+            },
+            {
+                "asset": "AFRIQUIA GAZ",
+                "sector_abbreviation": "PEG",
+                "date": DATES[1],
+                "par_value": 100,
+                "number_of_shares": 2_000_000,
+                "open": 500,
+                "high": 510,
+                "low": 498,
+                "close": 505,
+                "best_bid": 504,
+                "best_offer": 506,
+            },
+            {
+                "asset": "AFRIQUIA GAZ",
+                "sector_abbreviation": "PEG",
+                "date": DATES[2],
+                "par_value": 100,
+                "number_of_shares": 2_000_000,
+                "open": 505,
+                "high": 512,
+                "low": 500,
+                "close": 508,
+                "best_bid": 507,
+                "best_offer": 509,
+            },
+            {
+                "asset": "ATTIJARIWAFA BANK",
+                "sector_abbreviation": "BAN",
+                "date": DATES[0],
+                "par_value": 100,
+                "number_of_shares": 1_000_000,
+                "open": 118,
+                "high": 121,
+                "low": 117,
+                "close": 120,
+                "best_bid": 119,
+                "best_offer": 121,
+            },
+            {
+                "asset": "ATTIJARIWAFA BANK",
+                "sector_abbreviation": "BAN",
+                "date": DATES[1],
+                "par_value": 100,
+                "number_of_shares": 1_000_000,
+                "open": 100,
+                "high": 102,
+                "low": 99,
+                "close": 100,
+                "best_bid": 99,
+                "best_offer": 101,
+            },
+            {
+                "asset": "ATTIJARIWAFA BANK",
+                "sector_abbreviation": "BAN",
+                "date": DATES[2],
+                "par_value": 100,
+                "number_of_shares": 1_200_000,
+                "open": 104,
+                "high": 106,
+                "low": 103,
+                "close": 105,
+                "best_bid": 104,
+                "best_offer": 106,
+            },
+            {
+                "asset": "AUTO HALL",
+                "sector_abbreviation": "DIS",
+                "date": DATES[0],
+                "par_value": 100,
+                "number_of_shares": 500_000,
+                "open": 198,
+                "high": 202,
+                "low": 197,
+                "close": 200,
+                "best_bid": 199,
+                "best_offer": 201,
+            },
+            {
+                "asset": "AUTO HALL",
+                "sector_abbreviation": "DIS",
+                "date": DATES[1],
+                "par_value": 50,
+                "number_of_shares": 1_000_000,
+                "open": 103,
+                "high": 106,
+                "low": 102,
+                "close": 105,
+                "best_bid": 104,
+                "best_offer": 106,
+            },
+            {
+                "asset": "AUTO HALL",
+                "sector_abbreviation": "DIS",
+                "date": DATES[2],
+                "par_value": 50,
+                "number_of_shares": 1_000_000,
+                "open": 105,
+                "high": 109,
+                "low": 104,
+                "close": 108,
+                "best_bid": 107,
+                "best_offer": 109,
+            },
+        ]
+    )
+
+    df_transactions = pd.DataFrame(
+        [
+            {
+                "asset": "AFRIQUIA GAZ",
+                "date": DATES[0],
+                "market": "Central",
+                "quantity": 1000,
+                "quantity_mad": 500000,
+                "number_of_contracts": 5,
+            },
+            {
+                "asset": "AFRIQUIA GAZ",
+                "date": DATES[1],
+                "market": "Central",
+                "quantity": 800,
+                "quantity_mad": 404000,
+                "number_of_contracts": 4,
+            },
+            {
+                "asset": "AFRIQUIA GAZ",
+                "date": DATES[2],
+                "market": "Central",
+                "quantity": 900,
+                "quantity_mad": 457200,
+                "number_of_contracts": 6,
+            },
+            {
+                "asset": "ATTIJARIWAFA BANK",
+                "date": DATES[0],
+                "market": "Central",
+                "quantity": 2000,
+                "quantity_mad": 240000,
+                "number_of_contracts": 10,
+            },
+            {
+                "asset": "ATTIJARIWAFA BANK",
+                "date": DATES[1],
+                "market": "Central",
+                "quantity": 2500,
+                "quantity_mad": 250000,
+                "number_of_contracts": 12,
+            },
+            {
+                "asset": "ATTIJARIWAFA BANK",
+                "date": DATES[2],
+                "market": "Central",
+                "quantity": 2200,
+                "quantity_mad": 231000,
+                "number_of_contracts": 11,
+            },
+            {
+                "asset": "AUTO HALL",
+                "date": DATES[0],
+                "market": "Central",
+                "quantity": 500,
+                "quantity_mad": 100000,
+                "number_of_contracts": 3,
+            },
+            {
+                "asset": "AUTO HALL",
+                "date": DATES[1],
+                "market": "Central",
+                "quantity": 1200,
+                "quantity_mad": 126000,
+                "number_of_contracts": 6,
+            },
+            {
+                "asset": "AUTO HALL",
+                "date": DATES[2],
+                "market": "Central",
+                "quantity": 1100,
+                "quantity_mad": 118800,
+                "number_of_contracts": 5,
+            },
+            {
+                "asset": "AUTO HALL",
+                "date": DATES[2],
+                "market": "Block",
+                "quantity": 5000,
+                "quantity_mad": 540000,
+                "number_of_contracts": 1,
+            },
+        ]
+    )
+
+    df_index = pd.DataFrame(
+        [
+            {"asset": "MASI", "date": DATES[0], "close": 15000},
+            {"asset": "MASI", "date": DATES[1], "close": 15100},
+            {"asset": "MASI", "date": DATES[2], "close": 15200},
+        ]
+    )
+
+    pp = ProcessMarket.__new__(ProcessMarket)
+    pp.df_info = df_info
+    pp.df_prices = df_prices
+    pp.df_transactions = df_transactions
+    pp.df_index = df_index
+    return pp
+
+
+def _closes(df, asset):
+    return df.loc[df["asset"] == asset].sort_values("date")["close"].tolist()
+
+
+def test_get_market_leaves_events_free_asset_unchanged(process_market):
+    df = process_market.get_market()
+    assert _closes(df, "AFRIQUIA GAZ") == [500.0, 505.0, 508.0]
+
+
+def test_get_market_normalizes_bonus_share_price_drop(process_market):
+    df = process_market.get_market()
+    assert _closes(df, "ATTIJARIWAFA BANK") == [100.0, 100.0, 105.0]
+
+
+def test_get_market_normalizes_stock_split(process_market):
+    df = process_market.get_market()
+    assert _closes(df, "AUTO HALL") == [100.0, 105.0, 108.0]
+
+
+def test_get_market_scales_volume_for_split_adjusted_history(process_market):
+    df = process_market.get_market()
+    volumes = df.loc[df["asset"] == "AUTO HALL"].sort_values("date")["volume"].tolist()
+    assert volumes == [1000, 1200, 1100]
+
+
+def test_get_market_only_aggregates_central_market_volume(process_market):
+    df = process_market.get_market()
+    row = df.loc[(df["asset"] == "AUTO HALL") & (df["date"] == DATES[2])].iloc[0]
+    assert row["volume"] == 1100
+    assert row["mad"] == 118800
+
+
+def test_get_market_computes_market_capitalization(process_market):
+    df = process_market.get_market()
+    row = df.loc[(df["asset"] == "AUTO HALL") & (df["date"] == DATES[0])].iloc[0]
+    assert row["market_capitalization"] == 1_000_000 * 100.0
+
+
+def test_get_market_dominance_metrics_sum_to_one_per_date(process_market):
+    df = process_market.get_market()
+    for date in DATES:
+        day = df.loc[df["date"] == pd.to_datetime(date)]
+        assert day["market_cap_dominance"].sum() == pytest.approx(1.0)
+        assert day["volume_dominance"].sum() == pytest.approx(1.0)
+
+
+def test_get_market_computes_spreads_and_pct_change(process_market):
+    df = process_market.get_market()
+    row = df.loc[(df["asset"] == "AFRIQUIA GAZ") & (df["date"] == DATES[1])].iloc[0]
+    assert row["bid_offer_spread"] == pytest.approx(506 / 504 - 1)
+    assert row["pct_change"] == pytest.approx(0.01)
+
+
+def test_get_market_drops_par_value_and_number_of_shares_columns(process_market):
+    df = process_market.get_market()
+    assert "par_value" not in df.columns
+    assert "number_of_shares" not in df.columns
+
+
+def test_process_bonus_share_events_detects_and_backdates(process_market):
+    process_market._merge_info()
+    df = process_market._merge_prices_and_transactions()
+    df, bonus_events = process_market._process_bonus_share_events(df)
+
+    assert len(bonus_events) == 1
+    event = bonus_events.iloc[0]
+    assert event["asset"] == "ATTIJARIWAFA BANK"
+    assert event["new_shares"] == 1_200_000
+
+    backdated = df.loc[
+        (df["asset"] == "ATTIJARIWAFA BANK") & (df["date"] == pd.to_datetime(DATES[1])),
+        "number_of_shares",
+    ].iloc[0]
+    assert backdated == 1_200_000
+
+
+def test_save_market_writes_fact_market_to_cse_ready(
+        process_market, s3_client, warehouse_path
+    ):
+    df = process_market.get_market()
+    process_market.save_market(df)
+
+    obj = s3_client.get_object(Bucket="cse-ready", Key="market.duckdb")
+    assert obj["ContentLength"] > 0
+
+    con = duckdb.connect(str(warehouse_path / "market.duckdb"), read_only=True)
+    count = con.execute("SELECT COUNT(*) FROM fact_market").fetchone()[0]
+    con.close()
+    assert count == len(df)

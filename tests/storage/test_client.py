@@ -41,12 +41,12 @@ def test_get_client_uses_module_level_endpoint(monkeypatch):
 def test_object_exists_true_when_present(s3_client):
     s3_client.put_object(
         Bucket="cse-scraped",
-        Key="daily_bulletins/2025-01-01_daily_report.pdf",
+        Key="reports/2025-01-01_daily_report.pdf",
         Body=b"data",
     )
     assert (
         object_exists(
-            s3_client, "cse-scraped", "daily_bulletins/2025-01-01_daily_report.pdf"
+            s3_client, "cse-scraped", "reports/2025-01-01_daily_report.pdf"
         )
         is True
     )
@@ -54,5 +54,5 @@ def test_object_exists_true_when_present(s3_client):
 
 def test_object_exists_false_when_missing(s3_client):
     assert (
-        object_exists(s3_client, "cse-scraped", "daily_bulletins/missing.pdf") is False
+        object_exists(s3_client, "cse-scraped", "reports/missing.pdf") is False
     )

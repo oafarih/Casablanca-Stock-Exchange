@@ -253,17 +253,17 @@ SECTORS = {
     "TRP": "Transport",
 }
 TABLE_TITLES_DAILY = {
-    "ASSET_OHLC": [
+    "PRICES": [
         "actions\n",
         "aaccttiioonnss\n",
         "marche principal - actions\n",
         "mmaarrcchhee pprriinncciippaall -- aaccttiioonnss\n",
     ],
-    "ASSET_TRANSACTIONS": [
+    "TRANSACTIONS": [
         "physionomie des transactions\n",
         "pphhyyssiioonnoommiiee ddeess ttrraannssaaccttiioonnss\n",
     ],
-    "INDEX_PRICE": ["indices", "iinnddiicceess"],
+    "INDEX": ["indices", "iinnddiicceess"],
 }
 # Financials
 SYMBOLS_INDUSTRY = {

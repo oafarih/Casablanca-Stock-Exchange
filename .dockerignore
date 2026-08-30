@@ -1,12 +1,39 @@
+# Virtual environments
 .venv/
+.python-version
+uv.lock
+
+# Version control
 .git/
+
+# Python-generated files
 __pycache__/
-*.pyc
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Data
 data/
+
+# Not needed in the image
 tests/
+
+# Test/lint artifacts
 .pytest_cache/
 .ruff_cache/
 .coverage
+
+# Notebook files
 *.ipynb
 *.ipynb_checkpoints
+
+# Credentials
 .env
+
+# Claude
+.claude/
+
+# Worktrees
+.worktrees/

@@ -9,18 +9,18 @@ def test_get_symbols_builds_exchange_dash_symbol_for_stocks_only(s3_client):
     df_info = pd.DataFrame(
         [
             {
-                "Exchange": "CSE",
-                "Symbol": "IAM",
-                "Type": "stocks",
-                "Asset": "ITISSALAT AL-MAGHRIB",
+                "exchange": "CSE",
+                "symbol": "IAM",
+                "type": "stock",
+                "asset": "ITISSALAT AL-MAGHRIB",
             },
             {
-                "Exchange": "CSE",
-                "Symbol": "ATW",
-                "Type": "stocks",
-                "Asset": "ATTIJARIWAFA BANK",
+                "exchange": "CSE",
+                "symbol": "ATW",
+                "type": "stock",
+                "asset": "ATTIJARIWAFA BANK",
             },
-            {"Exchange": "CSE", "Symbol": "MASI", "Type": "indices", "Asset": "MASI"},
+            {"exchange": "CSE", "symbol": "MASI", "type": "index", "asset": "MASI"},
         ]
     )
     buf = io.BytesIO()
@@ -33,7 +33,7 @@ def test_get_symbols_builds_exchange_dash_symbol_for_stocks_only(s3_client):
 
 def test_get_symbols_returns_empty_list_when_no_stocks(s3_client):
     df_info = pd.DataFrame(
-        [{"Exchange": "CSE", "Symbol": "MASI", "Type": "indices", "Asset": "MASI"}]
+        [{"exchange": "CSE", "symbol": "MASI", "type": "index", "asset": "MASI"}]
     )
     buf = io.BytesIO()
     df_info.to_csv(buf, index=False)

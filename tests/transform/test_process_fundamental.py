@@ -7,7 +7,7 @@ from src.constants import (
     CASH_FLOW_COLUMNS,
     INCOME_STATEMENT_COLUMNS,
 )
-from src.transform.process_financials import ProcessFinancials
+from src.transform.process_fundamental import ProcessFundamental
 
 
 def _all_industries_union_columns(mapping):
@@ -19,11 +19,11 @@ def _all_industries_union_columns(mapping):
 
 
 @pytest.fixture
-def process_financials():
+def process_fundamental():
     income_statement = pd.DataFrame(
         [
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2022",
                 "total_revenue": 1000,
                 "oper_income": 300,
@@ -31,7 +31,7 @@ def process_financials():
                 "ebitda": pd.NA,
             },
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2023",
                 "total_revenue": 1200,
                 "oper_income": 360,
@@ -39,7 +39,7 @@ def process_financials():
                 "ebitda": pd.NA,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2022",
                 "total_revenue": 2000,
                 "oper_income": 600,
@@ -47,7 +47,7 @@ def process_financials():
                 "ebitda": 700,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2023",
                 "total_revenue": 2400,
                 "oper_income": 720,
@@ -59,7 +59,7 @@ def process_financials():
     balance_sheet = pd.DataFrame(
         [
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2022",
                 "total_assets": 5000,
                 "total_liabilities": 4000,
@@ -67,7 +67,7 @@ def process_financials():
                 "net_debt": pd.NA,
             },
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2023",
                 "total_assets": 5500,
                 "total_liabilities": 4100,
@@ -75,7 +75,7 @@ def process_financials():
                 "net_debt": pd.NA,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2022",
                 "total_assets": 8000,
                 "total_liabilities": 3000,
@@ -83,7 +83,7 @@ def process_financials():
                 "net_debt": 1000,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2023",
                 "total_assets": 8500,
                 "total_liabilities": 3200,
@@ -95,7 +95,7 @@ def process_financials():
     cash_flow_statement = pd.DataFrame(
         [
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2022",
                 "cash_f_operating_activities": 250,
                 "cash_f_investing_activities": -100,
@@ -103,7 +103,7 @@ def process_financials():
                 "free_cash_flow": 150,
             },
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2023",
                 "cash_f_operating_activities": 280,
                 "cash_f_investing_activities": -120,
@@ -111,7 +111,7 @@ def process_financials():
                 "free_cash_flow": 160,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2022",
                 "cash_f_operating_activities": 500,
                 "cash_f_investing_activities": -200,
@@ -119,7 +119,7 @@ def process_financials():
                 "free_cash_flow": 350,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2023",
                 "cash_f_operating_activities": 560,
                 "cash_f_investing_activities": -220,
@@ -137,23 +137,23 @@ def process_financials():
     df = pd.DataFrame(
         [
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2022",
-                "Industry": "Banking",
+                "industry": "Banking",
                 "income_tax": 50,
                 "total_debt": 2000,
             },
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "fiscal_period": "2023",
-                "Industry": "Banking",
+                "industry": "Banking",
                 "income_tax": 60,
                 "total_debt": 2100,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2022",
-                "Industry": "Other",
+                "industry": "Other",
                 "income_tax": 100,
                 "total_debt": 1500,
                 "total_receivables_net": 600,
@@ -170,9 +170,9 @@ def process_financials():
                 "other_current_liabilities": 0,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "fiscal_period": "2023",
-                "Industry": "Other",
+                "industry": "Other",
                 "income_tax": 120,
                 "total_debt": 1600,
                 "total_receivables_net": 650,
@@ -195,21 +195,21 @@ def process_financials():
     dividends = pd.DataFrame(
         [
             {
-                "Symbol": "ATW",
+                "symbol": "ATW",
                 "dividend_ex_date": pd.Timestamp(year=this_year, month=2, day=1),
                 "dividend_payment_date": pd.Timestamp(year=this_year, month=3, day=1),
                 "dividend_type": "Regular Cash",
                 "dividend_amount": 5.0,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "dividend_ex_date": pd.Timestamp(year=this_year, month=3, day=1),
                 "dividend_payment_date": pd.Timestamp(year=this_year, month=4, day=1),
                 "dividend_type": "Regular Cash",
                 "dividend_amount": 10.0,
             },
             {
-                "Symbol": "IAM",
+                "symbol": "IAM",
                 "dividend_ex_date": pd.Timestamp(year=this_year - 1, month=2, day=1),
                 "dividend_payment_date": pd.Timestamp(
                     year=this_year - 1, month=3, day=1
@@ -222,12 +222,12 @@ def process_financials():
 
     prices = pd.DataFrame(
         [
-            {"Symbol": "ATW", "Close": 100.0, "Market_Capitalization": 100_000.0},
-            {"Symbol": "IAM", "Close": 200.0, "Market_Capitalization": 1_000_000.0},
+            {"symbol": "ATW", "close": 100.0, "market_capitalization": 100_000.0},
+            {"symbol": "IAM", "close": 200.0, "market_capitalization": 1_000_000.0},
         ]
     )
 
-    pf = ProcessFinancials.__new__(ProcessFinancials)
+    pf = ProcessFundamental.__new__(ProcessFundamental)
     pf.df = df
     pf.dividends = dividends
     pf.income_statement = income_statement
@@ -238,20 +238,20 @@ def process_financials():
 
 
 def _kpi_row(kpis, symbol):
-    return kpis.loc[kpis["Symbol"] == symbol].iloc[0]
+    return kpis.loc[kpis["symbol"] == symbol].iloc[0]
 
 
-def test_process_kpis_keeps_one_row_per_symbol_at_latest_period(process_financials):
-    process_financials.market_data = process_financials.process_market_data()
-    kpis = process_financials.process_kpis()
+def test_process_kpis_keeps_one_row_per_symbol_at_latest_period(process_fundamental):
+    process_fundamental.market_data = process_fundamental.process_market_data()
+    kpis = process_fundamental.process_kpis()
 
-    assert sorted(kpis["Symbol"]) == ["ATW", "IAM"]
+    assert sorted(kpis["symbol"]) == ["ATW", "IAM"]
     assert "fiscal_period" not in kpis.columns
 
 
-def test_fundamentals_based_kpis(process_financials):
-    process_financials.market_data = process_financials.process_market_data()
-    kpis = process_financials.process_kpis()
+def test_fundamentals_based_kpis(process_fundamental):
+    process_fundamental.market_data = process_fundamental.process_market_data()
+    kpis = process_fundamental.process_kpis()
 
     atw = _kpi_row(kpis, "ATW")
     assert atw["oper_margin"] == pytest.approx(0.3)
@@ -274,39 +274,39 @@ def test_fundamentals_based_kpis(process_financials):
     assert iam["receivables_turnover"] == pytest.approx(2400 / 650)
 
 
-def test_market_based_kpis(process_financials):
-    process_financials.market_data = process_financials.process_market_data()
-    kpis = process_financials.process_kpis()
+def test_market_based_kpis(process_fundamental):
+    process_fundamental.market_data = process_fundamental.process_market_data()
+    kpis = process_fundamental.process_kpis()
 
     atw = _kpi_row(kpis, "ATW")
-    assert atw["P/E"] == pytest.approx(100_000 / 240)
-    assert atw["P/S"] == pytest.approx(100_000 / 1200)
-    assert atw["P/B"] == pytest.approx(100_000 / 1400)
-    assert atw["P/FCF"] == pytest.approx(100_000 / 160)
-    assert atw["P/CF"] == pytest.approx(100_000 / 100)
-    assert pd.isna(atw["EV/S"])
-    assert atw["EPS"] == pytest.approx(240 / 1000)
+    assert atw["p/e"] == pytest.approx(100_000 / 240)
+    assert atw["p/s"] == pytest.approx(100_000 / 1200)
+    assert atw["p/b"] == pytest.approx(100_000 / 1400)
+    assert atw["p/fcf"] == pytest.approx(100_000 / 160)
+    assert atw["p/cf"] == pytest.approx(100_000 / 100)
+    assert pd.isna(atw["ev/s"])
+    assert atw["eps"] == pytest.approx(240 / 1000)
     assert atw["dividend_yield"] == pytest.approx(0.05)
     assert atw["dividend_payout"] == pytest.approx(5 * 1000 / 240)
 
     iam = _kpi_row(kpis, "IAM")
-    assert iam["EV/S"] == pytest.approx((1_000_000 + 1100) / 2400)
+    assert iam["ev/s"] == pytest.approx((1_000_000 + 1100) / 2400)
     assert iam["dividend_yield"] == pytest.approx(0.05)
     assert iam["dividend_payout"] == pytest.approx(10 * 5000 / 480)
 
 
-def test_process_market_data_derives_number_of_shares(process_financials):
-    market_data = process_financials.process_market_data()
-    atw = market_data.loc[market_data["Symbol"] == "ATW"].iloc[0]
-    assert atw["Number_of_Shares"] == 1000
+def test_process_market_data_derives_number_of_shares(process_fundamental):
+    market_data = process_fundamental.process_market_data()
+    atw = market_data.loc[market_data["symbol"] == "ATW"].iloc[0]
+    assert atw["number_of_shares"] == 1000
 
-    iam = market_data.loc[market_data["Symbol"] == "IAM"].iloc[0]
-    assert iam["Number_of_Shares"] == 5000
+    iam = market_data.loc[market_data["symbol"] == "IAM"].iloc[0]
+    assert iam["number_of_shares"] == 5000
 
 
-def test_process_market_data_excludes_dividends_from_prior_years(process_financials):
-    market_data = process_financials.process_market_data()
-    iam = market_data.loc[market_data["Symbol"] == "IAM"].iloc[0]
+def test_process_market_data_excludes_dividends_from_prior_years(process_fundamental):
+    market_data = process_fundamental.process_market_data()
+    iam = market_data.loc[market_data["symbol"] == "IAM"].iloc[0]
     assert iam["dividend_amount"] == pytest.approx(10.0)
 
 
@@ -315,18 +315,18 @@ def test_income_statement_selects_columns_per_industry_from_real_constants():
 
     row_banking = {c: 10.0 for c in all_cols}
     row_banking.update(
-        {"Symbol": "ATW", "fiscal_period": "2023", "Industry": "Banking"}
+        {"symbol": "ATW", "fiscal_period": "2023", "industry": "Banking"}
     )
     row_other = {c: 10.0 for c in all_cols}
-    row_other.update({"Symbol": "IAM", "fiscal_period": "2023", "Industry": "Other"})
+    row_other.update({"symbol": "IAM", "fiscal_period": "2023", "industry": "Other"})
 
-    pf = ProcessFinancials.__new__(ProcessFinancials)
+    pf = ProcessFundamental.__new__(ProcessFundamental)
     pf.df = pd.DataFrame([row_banking, row_other])
 
     statement, _total_revenue, _oper_income, _net_income = pf.process_income_statement()
 
-    atw_row = statement.loc[statement["Symbol"] == "ATW"].iloc[0]
-    iam_row = statement.loc[statement["Symbol"] == "IAM"].iloc[0]
+    atw_row = statement.loc[statement["symbol"] == "ATW"].iloc[0]
+    iam_row = statement.loc[statement["symbol"] == "IAM"].iloc[0]
     assert pd.isna(atw_row["ebitda"])
     assert iam_row["ebitda"] == 10.0
 
@@ -336,20 +336,20 @@ def test_balance_sheet_selects_columns_per_industry_from_real_constants():
 
     row_banking = {c: 10.0 for c in all_cols}
     row_banking.update(
-        {"Symbol": "ATW", "fiscal_period": "2023", "Industry": "Banking"}
+        {"symbol": "ATW", "fiscal_period": "2023", "industry": "Banking"}
     )
     row_other = {c: 10.0 for c in all_cols}
-    row_other.update({"Symbol": "IAM", "fiscal_period": "2023", "Industry": "Other"})
+    row_other.update({"symbol": "IAM", "fiscal_period": "2023", "industry": "Other"})
 
-    pf = ProcessFinancials.__new__(ProcessFinancials)
+    pf = ProcessFundamental.__new__(ProcessFundamental)
     pf.df = pd.DataFrame([row_banking, row_other])
 
     statement, _total_assets, _total_liabilities, _total_equity = (
         pf.process_balance_sheet()
     )
 
-    atw_row = statement.loc[statement["Symbol"] == "ATW"].iloc[0]
-    iam_row = statement.loc[statement["Symbol"] == "IAM"].iloc[0]
+    atw_row = statement.loc[statement["symbol"] == "ATW"].iloc[0]
+    iam_row = statement.loc[statement["symbol"] == "IAM"].iloc[0]
     assert atw_row["tier1_capital"] == 10.0
     assert pd.isna(atw_row["net_debt"])
     assert pd.isna(iam_row["tier1_capital"])
@@ -359,9 +359,9 @@ def test_balance_sheet_selects_columns_per_industry_from_real_constants():
 def test_cash_flow_statement_computes_cash_flow_sum_from_real_constants():
     all_cols = _all_industries_union_columns(CASH_FLOW_COLUMNS)
     row = {c: 10.0 for c in all_cols}
-    row.update({"Symbol": "IAM", "fiscal_period": "2023", "Industry": "Other"})
+    row.update({"symbol": "IAM", "fiscal_period": "2023", "industry": "Other"})
 
-    pf = ProcessFinancials.__new__(ProcessFinancials)
+    pf = ProcessFundamental.__new__(ProcessFundamental)
     pf.df = pd.DataFrame([row])
 
     statement, _cash_operating, _cash_investing, _cash_financing = (
@@ -371,58 +371,58 @@ def test_cash_flow_statement_computes_cash_flow_sum_from_real_constants():
 
 
 def test_get_prices_returns_only_latest_date(s3_client, warehouse_path):
-    con = duckdb.connect(str(warehouse_path / "cse_prices.duckdb"))
-    con.execute("CREATE TABLE fact_ohlcv (Symbol VARCHAR, Date DATE, Close DOUBLE)")
+    con = duckdb.connect(str(warehouse_path / "market.duckdb"))
+    con.execute("CREATE TABLE fact_market (symbol VARCHAR, date DATE, close DOUBLE)")
     con.execute(
-        "INSERT INTO fact_ohlcv VALUES ('ATW', '2025-01-13', 90.0), ('ATW', '2025-01-14', 95.0)"
+        "INSERT INTO fact_market VALUES ('ATW', '2025-01-13', 90.0), ('ATW', '2025-01-14', 95.0)"
     )
     con.close()
 
-    pf = ProcessFinancials.__new__(ProcessFinancials)
+    pf = ProcessFundamental.__new__(ProcessFundamental)
     prices = pf.get_prices()
     assert len(prices) == 1
-    assert prices.iloc[0]["Close"] == 95.0
+    assert prices.iloc[0]["close"] == 95.0
 
 
 def test_save_fundamentals_writes_all_tables(
-        process_financials, s3_client, warehouse_path
+        process_fundamental, s3_client, warehouse_path
     ):
-    process_financials.market_data = process_financials.process_market_data()
-    process_financials.kpis = process_financials.process_kpis()
+    process_fundamental.market_data = process_fundamental.process_market_data()
+    process_fundamental.kpis = process_fundamental.process_kpis()
     (
-        process_financials.total_revenue,
-        process_financials.oper_income,
-        process_financials.net_income,
+        process_fundamental.total_revenue,
+        process_fundamental.oper_income,
+        process_fundamental.net_income,
     ) = (
-        process_financials.income_statement,
-        process_financials.income_statement,
-        process_financials.income_statement,
+        process_fundamental.income_statement,
+        process_fundamental.income_statement,
+        process_fundamental.income_statement,
     )
     (
-        process_financials.total_assets,
-        process_financials.total_liabilities,
-        process_financials.total_equity,
+        process_fundamental.total_assets,
+        process_fundamental.total_liabilities,
+        process_fundamental.total_equity,
     ) = (
-        process_financials.balance_sheet,
-        process_financials.balance_sheet,
-        process_financials.balance_sheet,
+        process_fundamental.balance_sheet,
+        process_fundamental.balance_sheet,
+        process_fundamental.balance_sheet,
     )
     (
-        process_financials.cash_operating,
-        process_financials.cash_investing,
-        process_financials.cash_financing,
+        process_fundamental.cash_operating,
+        process_fundamental.cash_investing,
+        process_fundamental.cash_financing,
     ) = (
-        process_financials.cash_flow_statement,
-        process_financials.cash_flow_statement,
-        process_financials.cash_flow_statement,
+        process_fundamental.cash_flow_statement,
+        process_fundamental.cash_flow_statement,
+        process_fundamental.cash_flow_statement,
     )
 
-    process_financials.save_fundamentals()
+    process_fundamental.save_fundamentals()
 
-    obj = s3_client.get_object(Bucket="cse-ready", Key="fundamentals.duckdb")
+    obj = s3_client.get_object(Bucket="cse-ready", Key="fundamental.duckdb")
     assert obj["ContentLength"] > 0
 
-    con = duckdb.connect(str(warehouse_path / "fundamentals.duckdb"), read_only=True)
+    con = duckdb.connect(str(warehouse_path / "fundamental.duckdb"), read_only=True)
     tables = {row[0] for row in con.execute("SHOW TABLES").fetchall()}
     con.close()
     assert {

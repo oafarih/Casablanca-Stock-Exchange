@@ -30,12 +30,12 @@ from src.storage.warehouse import (
     push_warehouse,
 )
 
-WAREHOUSE_NAME = "daily_bulletins"
-FACT_ASSET_OHLC = "fact_asset_ohlc"
-FACT_ASSET_TRANSACTIONS = "fact_asset_transactions"
-FACT_INDEX_CLOSE = "fact_index_close"
-INGESTED_DAILY_TABLE = "_ingested_daily"
-DAILY_BULLETINS_PREFIX = "daily_bulletins/"
+WAREHOUSE_NAME = "reports"
+FACT_PRICES = "fact_prices"
+FACT_TRANSACTIONS = "fact_transactions"
+FACT_INDEX = "fact_index"
+INGESTED_REPORTS = "_ingested_reports"
+REPORTS_PREFIX = "reports/"
 
 logger = logging.getLogger(__name__)
 
@@ -189,20 +189,20 @@ def format_transactions_numbers(line: str) -> dict | None:
     if result is None:
         return {
             "_parse_warning": "no valid split found",
-            "Asset": asset,
-            "Price": price,
-            "Quantity": None,
-            "Quantity_MAD": None,
-            "Number_of_Contracts": contracts,
+            "asset": asset,
+            "price": price,
+            "quantity": None,
+            "quantity_mad": None,
+            "number_of_contracts": contracts,
         }
 
     qty, qty_mad = result
     return {
-        "Asset": asset,
-        "Price": price,
-        "Quantity": qty,
-        "Quantity_MAD": qty_mad,
-        "Number_of_Contracts": contracts,
+        "asset": asset,
+        "price": price,
+        "quantity": qty,
+        "quantity_mad": qty_mad,
+        "number_of_contracts": contracts,
     }
 
 
@@ -246,19 +246,19 @@ def extract_capital_sector_par(
     return None, None, None
 
 
-def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
+def process_prices(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     _OHLC_FULL_COLS = [
-        "ISIN",
-        "Asset",
-        "Number_of_Shares",
-        "Sector_Abbreviation",
-        "Par_Value",
-        "Open",
-        "Close",
-        "High",
-        "Low",
-        "Best_Bid",
-        "Best_Offer",
+        "isin",
+        "asset",
+        "number_of_shares",
+        "sector_abbreviation",
+        "par_value",
+        "open",
+        "close",
+        "high",
+        "low",
+        "best_bid",
+        "best_offer",
     ]
     rows: list[list] = []
 
@@ -316,44 +316,44 @@ def process_asset_ohlc(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
         return pd.DataFrame(columns=_OHLC_FULL_COLS)
 
     df = pd.DataFrame(rows, columns=_OHLC_FULL_COLS)
-    df["Asset"] = df["Asset"].replace(NAME_CHANGE)
-    df["ISIN"] = df["ISIN"].replace(ISIN_CHANGE)
+    df["asset"] = df["asset"].replace(NAME_CHANGE)
+    df["isin"] = df["isin"].replace(ISIN_CHANGE)
 
     if ASSETS:
-        df = df.loc[df["ISIN"].isin(ASSETS.keys())]
+        df = df.loc[df["isin"].isin(ASSETS.keys())]
 
-    df["Asset"] = df.apply(
+    df["asset"] = df.apply(
         lambda row: (
-            ASSETS[row["ISIN"]]
-            if (row["Asset"] == "" or row["Asset"] not in ASSETS.values())
-            and row["ISIN"] in ASSETS
-            else row["Asset"]
+            ASSETS[row["isin"]]
+            if (row["asset"] == "" or row["asset"] not in ASSETS.values())
+            and row["isin"] in ASSETS
+            else row["asset"]
         ),
         axis=1,
     )
 
     for col in _OHLC_FULL_COLS:
-        if col not in ("ISIN", "Asset", "Sector_Abbreviation"):
+        if col not in ("isin", "asset", "sector_abbreviation"):
             df[col] = clean_numeric_series(df[col].astype(str), dash_replacement=np.nan)
 
-    for col in ("Open", "High", "Low"):
-        df[col] = df[col].fillna(df["Close"])
+    for col in ("open", "high", "low"):
+        df[col] = df[col].fillna(df["close"])
 
-    for col in ("Number_of_Shares", "Par_Value"):
+    for col in ("number_of_shares", "par_value"):
         if df[col].notna().any():
             df[col] = df[col].astype("Int64")
 
     return df
 
 
-def process_asset_transactions(text: str) -> pd.DataFrame:
+def process_transactions(text: str) -> pd.DataFrame:
     _TRANSACTIONS_FULL_COLS = [
-        "Asset",
-        "Price",
-        "Quantity",
-        "Quantity_MAD",
-        "Number_of_Contracts",
-        "Market",
+        "asset",
+        "price",
+        "quantity",
+        "quantity_mad",
+        "number_of_contracts",
+        "market",
     ]
     _END_TITLE = "TOTAL GENERAL"
     _MARKET_TITLE = {
@@ -408,10 +408,10 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
             continue
 
         warn = result.pop("_parse_warning", None)
-        result["Market"] = market
+        result["market"] = market
         rows.append(result)
         if warn:
-            warnings_list.append((result.get("Asset", "?"), warn))
+            warnings_list.append((result.get("asset", "?"), warn))
 
     for asset, warn in warnings_list:
         logger.warning(f"{asset}: {warn}")
@@ -420,18 +420,18 @@ def process_asset_transactions(text: str) -> pd.DataFrame:
         return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
 
     df = pd.DataFrame(rows)
-    df["Asset"] = df["Asset"].replace(NAME_CHANGE)
+    df["asset"] = df["asset"].replace(NAME_CHANGE)
 
     if ASSETS:
-        df = df.loc[df["Asset"].isin(ASSETS.values())]
+        df = df.loc[df["asset"].isin(ASSETS.values())]
 
-    for col in ("Price", "Quantity", "Quantity_MAD", "Number_of_Contracts"):
+    for col in ("price", "quantity", "quantity_mad", "number_of_contracts"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
     return df[_TRANSACTIONS_FULL_COLS]
 
 
-def process_index_close(text: str) -> pd.DataFrame:
+def process_index(text: str) -> pd.DataFrame:
     rows = []
     for line in text.split("\n"):
         if not line.strip().startswith("MASI"):
@@ -454,60 +454,60 @@ def process_index_close(text: str) -> pd.DataFrame:
 
         rows.append([name, value])
 
-    df = pd.DataFrame(rows, columns=["Asset", "Close"])
-    df["Asset"] = df["Asset"].apply(lambda x: x.upper())
-    df = df.loc[df["Asset"].isin(INDEXES)]
-    df["Close"] = clean_numeric_series(df["Close"])
+    df = pd.DataFrame(rows, columns=["asset", "close"])
+    df["asset"] = df["asset"].apply(lambda x: x.upper())
+    df = df.loc[df["asset"].isin(INDEXES)]
+    df["close"] = clean_numeric_series(df["close"])
     return df
 
 
 def ensure_tables(con) -> None:
     con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_ASSET_OHLC} (
-            ISIN VARCHAR,
-            Asset VARCHAR,
-            Number_of_Shares BIGINT,
-            Sector_Abbreviation VARCHAR,
-            Par_Value BIGINT,
-            Open DOUBLE,
-            Close DOUBLE,
-            High DOUBLE,
-            Low DOUBLE,
-            Best_Bid DOUBLE,
-            Best_Offer DOUBLE,
-            Date DATE
+        CREATE TABLE IF NOT EXISTS {FACT_PRICES} (
+            isin VARCHAR,
+            asset VARCHAR,
+            number_of_shares BIGINT,
+            sector_abbreviation VARCHAR,
+            par_value BIGINT,
+            open DOUBLE,
+            close DOUBLE,
+            high DOUBLE,
+            low DOUBLE,
+            best_bid DOUBLE,
+            best_offer DOUBLE,
+            date DATE
         )
     """)
     con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_ASSET_TRANSACTIONS} (
-            Asset VARCHAR,
-            Price DOUBLE,
-            Quantity DOUBLE,
-            Quantity_MAD DOUBLE,
-            Number_of_Contracts DOUBLE,
-            Market VARCHAR,
-            Date DATE
+        CREATE TABLE IF NOT EXISTS {FACT_TRANSACTIONS} (
+            asset VARCHAR,
+            price DOUBLE,
+            quantity DOUBLE,
+            quantity_mad DOUBLE,
+            number_of_contracts DOUBLE,
+            market VARCHAR,
+            date DATE
         )
     """)
     con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_INDEX_CLOSE} (
-            Asset VARCHAR,
-            Close DOUBLE,
-            Date DATE
+        CREATE TABLE IF NOT EXISTS {FACT_INDEX} (
+            asset VARCHAR,
+            close DOUBLE,
+            date DATE
         )
     """)
-    ensure_ingested_table(con, INGESTED_DAILY_TABLE, {"report_date": "DATE"})
+    ensure_ingested_table(con, INGESTED_REPORTS, {"report_date": "DATE"})
 
 
 def already_ingested(con, source_key: str) -> bool:
-    return warehouse_already_ingested(con, INGESTED_DAILY_TABLE, source_key)
+    return warehouse_already_ingested(con, INGESTED_REPORTS, source_key)
 
 
 def list_daily_pdf_keys(client) -> list[str]:
     keys: list[str] = []
     paginator = client.get_paginator("list_objects_v2")
     for page in paginator.paginate(
-        Bucket=BUCKET_SCRAPED, Prefix=DAILY_BULLETINS_PREFIX
+        Bucket=BUCKET_SCRAPED, Prefix=REPORTS_PREFIX
     ):
         for obj in page.get("Contents", []):
             if obj["Key"].endswith(".pdf"):
@@ -523,34 +523,34 @@ def extract_one_pdf(con, client, key: str) -> None:
     text = get_text(io.BytesIO(pdf_bytes))
     tables_page = get_table_pages(text, TABLE_TITLES_DAILY)
 
-    text_asset_ohlc = "".join(
-        [text[p].replace("\xad", "-") for p in tables_page["ASSET_OHLC"]]
+    text_prices = "".join(
+        [text[p].replace("\xad", "-") for p in tables_page["PRICES"]]
     )
-    text_asset_transactions = "".join(
-        [text[p].replace("\xad", "-") for p in tables_page["ASSET_TRANSACTIONS"]]
+    text_transactions = "".join(
+        [text[p].replace("\xad", "-") for p in tables_page["TRANSACTIONS"]]
     )
-    text_index_close = "".join(
-        [text[p].replace("\xad", "-") for p in tables_page["INDEX_PRICE"]]
+    text_index = "".join(
+        [text[p].replace("\xad", "-") for p in tables_page["INDEX"]]
     )
 
-    df_asset_ohlc = process_asset_ohlc(text_asset_ohlc, date)
-    df_asset_transactions = process_asset_transactions(text_asset_transactions)
-    df_index_close = process_index_close(text_index_close)
+    df_prices = process_prices(text_prices, date)
+    df_transactions = process_transactions(text_transactions)
+    df_index = process_index(text_index)
 
-    df_asset_ohlc["Date"] = date
-    df_asset_transactions["Date"] = date
-    df_index_close["Date"] = date
+    df_prices["date"] = date
+    df_transactions["date"] = date
+    df_index["date"] = date
 
-    con.execute(f"INSERT INTO {FACT_ASSET_OHLC} SELECT * FROM df_asset_ohlc")
+    con.execute(f"INSERT INTO {FACT_PRICES} SELECT * FROM df_prices")
     con.execute(
-        f"INSERT INTO {FACT_ASSET_TRANSACTIONS} SELECT * FROM df_asset_transactions"
+        f"INSERT INTO {FACT_TRANSACTIONS} SELECT * FROM df_transactions"
     )
-    con.execute(f"INSERT INTO {FACT_INDEX_CLOSE} SELECT * FROM df_index_close")
-    mark_ingested(con, INGESTED_DAILY_TABLE, key, report_date=date.date())
+    con.execute(f"INSERT INTO {FACT_INDEX} SELECT * FROM df_index")
+    mark_ingested(con, INGESTED_REPORTS, key, report_date=date.date())
 
 
 def main() -> None:
-    setup_logging("extract_daily")
+    setup_logging("extract_reports")
     client = get_client()
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
@@ -562,7 +562,7 @@ def main() -> None:
     keys = list_daily_pdf_keys(client)
     pending = [k for k in keys if not already_ingested(con, k)]
     logger.info(
-        f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/{DAILY_BULLETINS_PREFIX}, "
+        f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/{REPORTS_PREFIX}, "
         f"{len(pending)} pending extraction."
     )
 

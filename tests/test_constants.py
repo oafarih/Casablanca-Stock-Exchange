@@ -94,9 +94,9 @@ def test_cash_flow_columns_have_required_sub_groups():
 
 def test_table_titles_daily_has_expected_sections():
     assert set(TABLE_TITLES_DAILY.keys()) == {
-        "ASSET_OHLC",
-        "ASSET_TRANSACTIONS",
-        "INDEX_PRICE",
+        "PRICES",
+        "TRANSACTIONS",
+        "INDEX",
     }
 
 

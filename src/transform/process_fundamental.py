@@ -17,12 +17,13 @@ from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse, push_warehouse
 
-TV_FINANCIALS_WAREHOUSE_NAME = "tv_financials"
-PRICES_WAREHOUSE_NAME = "cse_prices"
-FUNDAMENTALS_WAREHOUSE_NAME = "fundamentals"
-FACT_FINANCIALS_STATEMENTS = "fact_financials_statements"
-FACT_FINANCIALS_DIVIDENDS = "fact_financials_dividends"
-FACT_OHLCV = "fact_ohlcv"
+FINANCIALS_WAREHOUSE_NAME = "financials"
+MARKET_WAREHOUSE_NAME = "market"
+FUNDAMENTAL_WAREHOUSE_NAME = "fundamental"
+FACT_STATEMENTS = "fact_statements"
+FACT_DIVIDENDS = "fact_dividends"
+FACT_MARKET = "fact_market"
+
 FACT_INCOME_STATEMENT = "fact_income_statement"
 FACT_INCOME_STATEMENT_TOTAL_REVENUE = "fact_income_statement_total_revenue"
 FACT_INCOME_STATEMENT_OPER_INCOME = "fact_income_statement_oper_income"
@@ -40,26 +41,26 @@ FACT_KPIS = "fact_kpis"
 logger = logging.getLogger(__name__)
 
 
-class ProcessFinancials:
+class ProcessFundamental:
     def __init__(self) -> None:
         client = get_client()
-        pull_warehouse(client, TV_FINANCIALS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
+        pull_warehouse(client, FINANCIALS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
         con = duckdb.connect(
             str(
                 ROOT_PATH
                 / "data"
                 / "warehouse"
-                / f"{TV_FINANCIALS_WAREHOUSE_NAME}.duckdb"
+                / f"{FINANCIALS_WAREHOUSE_NAME}.duckdb"
             ),
             read_only=True,
         )
         try:
             self.dividends = self.get_dividends(con)
-            self.df = self.get_financials(con)
+            self.df = self.get_fundamentals(con)
         finally:
             con.close()
 
-        self.df["Industry"] = self.df["Symbol"].map(SYMBOLS_INDUSTRY).fillna("Other")
+        self.df["industry"] = self.df["symbol"].map(SYMBOLS_INDUSTRY).fillna("Other")
 
         (
             self.income_statement,
@@ -83,32 +84,32 @@ class ProcessFinancials:
         self.market_data = self.process_market_data()
         self.kpis = self.process_kpis()
 
-    def get_financials(self, con) -> pd.DataFrame:
+    def get_fundamentals(self, con) -> pd.DataFrame:
         long_df = con.execute(
-            f"SELECT Symbol, fiscal_period, metric, value FROM {FACT_FINANCIALS_STATEMENTS}"
+            f"SELECT symbol, fiscal_period, metric, value FROM {FACT_STATEMENTS}"
         ).df()
         wide = long_df.pivot(
-            index=["Symbol", "fiscal_period"], columns="metric", values="value"
+            index=["symbol", "fiscal_period"], columns="metric", values="value"
         ).reset_index()
         wide.columns.name = None
-        return wide.sort_values(["Symbol", "fiscal_period"], ignore_index=True)
+        return wide.sort_values(["symbol", "fiscal_period"], ignore_index=True)
 
     def get_dividends(self, con) -> pd.DataFrame:
         return con.execute(
-            "SELECT Symbol, dividend_ex_date, dividend_payment_date, dividend_type, dividend_amount "
-            f"FROM {FACT_FINANCIALS_DIVIDENDS} ORDER BY Symbol, dividend_ex_date"
+            "SELECT symbol, dividend_ex_date, dividend_payment_date, dividend_type, dividend_amount "
+            f"FROM {FACT_DIVIDENDS} ORDER BY symbol, dividend_ex_date"
         ).df()
 
     def get_prices(self) -> pd.DataFrame:
         client = get_client()
-        pull_warehouse(client, PRICES_WAREHOUSE_NAME, BUCKET_READY)
+        pull_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
         con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{PRICES_WAREHOUSE_NAME}.duckdb"),
+            str(ROOT_PATH / "data" / "warehouse" / f"{MARKET_WAREHOUSE_NAME}.duckdb"),
             read_only=True,
         )
         try:
             return con.execute(
-                f"SELECT * FROM {FACT_OHLCV} WHERE Date = (SELECT MAX(Date) FROM {FACT_OHLCV})"
+                f"SELECT * FROM {FACT_MARKET} WHERE date = (SELECT MAX(date) FROM {FACT_MARKET})"
             ).df()
         finally:
             con.close()
@@ -116,7 +117,7 @@ class ProcessFinancials:
     def _select_by_industry(self, columns_by_industry: dict) -> pd.DataFrame:
         frames = [
             self.df.loc[
-                self.df["Industry"] == industry, ["Symbol", "fiscal_period"] + cols
+                self.df["industry"] == industry, ["symbol", "fiscal_period"] + cols
             ]
             for industry, cols in columns_by_industry.items()
         ]
@@ -177,15 +178,15 @@ class ProcessFinancials:
 
     def _latest_period(self, df: pd.DataFrame) -> pd.DataFrame:
         return (
-            df.sort_values(["Symbol", "fiscal_period"])
-            .groupby("Symbol", as_index=False)
+            df.sort_values(["symbol", "fiscal_period"])
+            .groupby("symbol", as_index=False)
             .last()
         )
 
     def process_market_data(self) -> pd.DataFrame:
-        prices = self.get_prices()[["Symbol", "Close", "Market_Capitalization"]].copy()
-        prices["Number_of_Shares"] = (
-            prices["Market_Capitalization"] / prices["Close"]
+        prices = self.get_prices()[["symbol", "close", "market_capitalization"]].copy()
+        prices["number_of_shares"] = (
+            prices["market_capitalization"] / prices["close"]
         ).round()
 
         income = self._latest_period(self.income_statement)
@@ -196,19 +197,19 @@ class ProcessFinancials:
             columns=["fiscal_period"]
         )
 
-        df = prices.merge(income, on="Symbol", how="left")
-        df = df.merge(balance, on="Symbol", how="left")
-        df = df.merge(cash_flow, on="Symbol", how="left")
+        df = prices.merge(income, on="symbol", how="left")
+        df = df.merge(balance, on="symbol", how="left")
+        df = df.merge(cash_flow, on="symbol", how="left")
 
         current_year_start = pd.Timestamp.now().normalize().replace(month=1, day=1)
         dividends = (
             self.dividends.loc[
                 self.dividends["dividend_payment_date"] >= current_year_start
             ]
-            .groupby("Symbol", as_index=False)["dividend_amount"]
+            .groupby("symbol", as_index=False)["dividend_amount"]
             .sum()
         )
-        df = df.merge(dividends, on="Symbol", how="left")
+        df = df.merge(dividends, on="symbol", how="left")
 
         return df
 
@@ -219,7 +220,7 @@ class ProcessFinancials:
         return kpi.replace([np.inf, -np.inf], np.nan)
 
     def _other_current_liabilities(self) -> pd.DataFrame:
-        other = self.df.loc[self.df["Industry"] == "Other"]
+        other = self.df.loc[self.df["industry"] == "Other"]
         current_liabilities = self._sum_available(
             other,
             [
@@ -232,7 +233,7 @@ class ProcessFinancials:
                 "other_current_liabilities",
             ],
         )
-        return other[["Symbol", "fiscal_period"]].assign(
+        return other[["symbol", "fiscal_period"]].assign(
             current_liabilities=current_liabilities
         )
 
@@ -241,7 +242,7 @@ class ProcessFinancials:
             self.income_statement["oper_income"]
             / self.income_statement["total_revenue"]
         )
-        return self.income_statement[["Symbol", "fiscal_period"]].assign(
+        return self.income_statement[["symbol", "fiscal_period"]].assign(
             oper_margin=kpi
         )
 
@@ -249,51 +250,51 @@ class ProcessFinancials:
         kpi = self._clean_inf(
             self.income_statement["net_income"] / self.income_statement["total_revenue"]
         )
-        return self.income_statement[["Symbol", "fiscal_period"]].assign(net_margin=kpi)
+        return self.income_statement[["symbol", "fiscal_period"]].assign(net_margin=kpi)
 
     def get_return_on_equity(self):
         merged = self.income_statement.merge(
-            self.balance_sheet[["Symbol", "fiscal_period", "total_equity"]],
-            on=["Symbol", "fiscal_period"],
+            self.balance_sheet[["symbol", "fiscal_period", "total_equity"]],
+            on=["symbol", "fiscal_period"],
         )
         kpi = self._clean_inf(merged["net_income"] / merged["total_equity"])
-        return merged[["Symbol", "fiscal_period"]].assign(roe=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(roe=kpi)
 
     def get_return_on_assets(self):
         merged = self.income_statement.merge(
-            self.balance_sheet[["Symbol", "fiscal_period", "total_assets"]],
-            on=["Symbol", "fiscal_period"],
+            self.balance_sheet[["symbol", "fiscal_period", "total_assets"]],
+            on=["symbol", "fiscal_period"],
         )
         kpi = self._clean_inf(merged["net_income"] / merged["total_assets"])
-        return merged[["Symbol", "fiscal_period"]].assign(roa=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(roa=kpi)
 
     def get_return_on_invested_capital(self):
         merged = (
-            self.income_statement[["Symbol", "fiscal_period", "oper_income"]]
+            self.income_statement[["symbol", "fiscal_period", "oper_income"]]
             .merge(
-                self.df[["Symbol", "fiscal_period", "income_tax", "total_debt"]],
-                on=["Symbol", "fiscal_period"],
+                self.df[["symbol", "fiscal_period", "income_tax", "total_debt"]],
+                on=["symbol", "fiscal_period"],
             )
             .merge(
-                self.balance_sheet[["Symbol", "fiscal_period", "total_equity"]],
-                on=["Symbol", "fiscal_period"],
+                self.balance_sheet[["symbol", "fiscal_period", "total_equity"]],
+                on=["symbol", "fiscal_period"],
             )
         )
         nopat = merged["oper_income"] + merged["income_tax"]
         invested_capital = merged["total_debt"] + merged["total_equity"]
         kpi = self._clean_inf(nopat / invested_capital)
-        return merged[["Symbol", "fiscal_period"]].assign(roic=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(roic=kpi)
 
     def get_debt_to_equity(self):
-        merged = self.balance_sheet[["Symbol", "fiscal_period", "total_equity"]].merge(
-            self.df[["Symbol", "fiscal_period", "total_debt"]],
-            on=["Symbol", "fiscal_period"],
+        merged = self.balance_sheet[["symbol", "fiscal_period", "total_equity"]].merge(
+            self.df[["symbol", "fiscal_period", "total_debt"]],
+            on=["symbol", "fiscal_period"],
         )
         kpi = self._clean_inf(merged["total_debt"] / merged["total_equity"])
-        return merged[["Symbol", "fiscal_period"]].assign(debt_to_equity=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(debt_to_equity=kpi)
 
     def get_current_ratio(self):
-        other = self.df.loc[self.df["Industry"] == "Other"]
+        other = self.df.loc[self.df["industry"] == "Other"]
         current_assets = self._sum_available(
             other,
             [
@@ -305,15 +306,15 @@ class ProcessFinancials:
             ],
         )
         merged = (
-            other[["Symbol", "fiscal_period"]]
+            other[["symbol", "fiscal_period"]]
             .assign(current_assets=current_assets)
-            .merge(self._other_current_liabilities(), on=["Symbol", "fiscal_period"])
+            .merge(self._other_current_liabilities(), on=["symbol", "fiscal_period"])
         )
         kpi = self._clean_inf(merged["current_assets"] / merged["current_liabilities"])
-        return merged[["Symbol", "fiscal_period"]].assign(current_ratio=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(current_ratio=kpi)
 
     def get_quick_ratio(self):
-        other = self.df.loc[self.df["Industry"] == "Other"]
+        other = self.df.loc[self.df["industry"] == "Other"]
         quick_assets = self._sum_available(
             other,
             [
@@ -324,41 +325,41 @@ class ProcessFinancials:
             ],
         )
         merged = (
-            other[["Symbol", "fiscal_period"]]
+            other[["symbol", "fiscal_period"]]
             .assign(quick_assets=quick_assets)
-            .merge(self._other_current_liabilities(), on=["Symbol", "fiscal_period"])
+            .merge(self._other_current_liabilities(), on=["symbol", "fiscal_period"])
         )
         kpi = self._clean_inf(merged["quick_assets"] / merged["current_liabilities"])
-        return merged[["Symbol", "fiscal_period"]].assign(quick_ratio=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(quick_ratio=kpi)
 
     def get_asset_turnover(self):
         merged = self.income_statement[
-            ["Symbol", "fiscal_period", "total_revenue"]
+            ["symbol", "fiscal_period", "total_revenue"]
         ].merge(
-            self.balance_sheet[["Symbol", "fiscal_period", "total_assets"]],
-            on=["Symbol", "fiscal_period"],
+            self.balance_sheet[["symbol", "fiscal_period", "total_assets"]],
+            on=["symbol", "fiscal_period"],
         )
         kpi = self._clean_inf(merged["total_revenue"] / merged["total_assets"])
-        return merged[["Symbol", "fiscal_period"]].assign(asset_turnover=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(asset_turnover=kpi)
 
     def get_receivables_turnover(self):
         receivables = self.df.loc[
-            self.df["Industry"].isin(["Other", "Real_Estate"]),
-            ["Symbol", "fiscal_period", "total_receivables_net"],
+            self.df["industry"].isin(["Other", "Real_Estate"]),
+            ["symbol", "fiscal_period", "total_receivables_net"],
         ]
         merged = self.income_statement[
-            ["Symbol", "fiscal_period", "total_revenue"]
-        ].merge(receivables, on=["Symbol", "fiscal_period"])
+            ["symbol", "fiscal_period", "total_revenue"]
+        ].merge(receivables, on=["symbol", "fiscal_period"])
         kpi = self._clean_inf(merged["total_revenue"] / merged["total_receivables_net"])
-        return merged[["Symbol", "fiscal_period"]].assign(receivables_turnover=kpi)
+        return merged[["symbol", "fiscal_period"]].assign(receivables_turnover=kpi)
 
     def get_revenue_cagr(self):
         revenue = self.income_statement[
-            ["Symbol", "fiscal_period", "total_revenue"]
+            ["symbol", "fiscal_period", "total_revenue"]
         ].dropna(subset=["total_revenue"])
-        revenue = revenue.sort_values(["Symbol", "fiscal_period"])
-        first = revenue.groupby("Symbol").first()
-        last = revenue.groupby("Symbol").last()
+        revenue = revenue.sort_values(["symbol", "fiscal_period"])
+        first = revenue.groupby("symbol").first()
+        last = revenue.groupby("symbol").last()
         merged = first.join(last, lsuffix="_first", rsuffix="_last").reset_index()
 
         years = merged["fiscal_period_last"].astype(int) - merged[
@@ -376,17 +377,17 @@ class ProcessFinancials:
             / merged.loc[valid, "total_revenue_first"]
         ) ** (1 / years[valid]) - 1
 
-        return merged[["Symbol"]].assign(
+        return merged[["symbol"]].assign(
             fiscal_period=merged["fiscal_period_last"], revenue_cagr=kpi
         )
 
     def get_equity_cagr(self):
-        equity = self.balance_sheet[["Symbol", "fiscal_period", "total_equity"]].dropna(
+        equity = self.balance_sheet[["symbol", "fiscal_period", "total_equity"]].dropna(
             subset=["total_equity"]
         )
-        equity = equity.sort_values(["Symbol", "fiscal_period"])
-        first = equity.groupby("Symbol").first()
-        last = equity.groupby("Symbol").last()
+        equity = equity.sort_values(["symbol", "fiscal_period"])
+        first = equity.groupby("symbol").first()
+        last = equity.groupby("symbol").last()
         merged = first.join(last, lsuffix="_first", rsuffix="_last").reset_index()
 
         years = merged["fiscal_period_last"].astype(int) - merged[
@@ -404,82 +405,82 @@ class ProcessFinancials:
             / merged.loc[valid, "total_equity_first"]
         ) ** (1 / years[valid]) - 1
 
-        return merged[["Symbol"]].assign(
+        return merged[["symbol"]].assign(
             fiscal_period=merged["fiscal_period_last"], equity_cagr=kpi
         )
 
     def get_revenue_growth(self):
         kpi = self._clean_inf(
-            self.income_statement.groupby("Symbol")["total_revenue"].pct_change()
+            self.income_statement.groupby("symbol")["total_revenue"].pct_change()
         )
-        return self.income_statement[["Symbol", "fiscal_period"]].assign(
+        return self.income_statement[["symbol", "fiscal_period"]].assign(
             revenue_growth=kpi
         )
 
     def get_equity_growth(self):
         kpi = self._clean_inf(
-            self.balance_sheet.groupby("Symbol")["total_equity"].pct_change()
+            self.balance_sheet.groupby("symbol")["total_equity"].pct_change()
         )
-        return self.balance_sheet[["Symbol", "fiscal_period"]].assign(equity_growth=kpi)
+        return self.balance_sheet[["symbol", "fiscal_period"]].assign(equity_growth=kpi)
 
     def get_pe(self):
         kpi = self._clean_inf(
-            self.market_data["Market_Capitalization"] / self.market_data["net_income"]
+            self.market_data["market_capitalization"] / self.market_data["net_income"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(**{"P/E": kpi})
+        return self.market_data[["symbol", "fiscal_period"]].assign(**{"p/e": kpi})
 
     def get_ps(self):
         kpi = self._clean_inf(
-            self.market_data["Market_Capitalization"]
+            self.market_data["market_capitalization"]
             / self.market_data["total_revenue"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(**{"P/S": kpi})
+        return self.market_data[["symbol", "fiscal_period"]].assign(**{"p/s": kpi})
 
     def get_pb(self):
         kpi = self._clean_inf(
-            self.market_data["Market_Capitalization"] / self.market_data["total_equity"]
+            self.market_data["market_capitalization"] / self.market_data["total_equity"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(**{"P/B": kpi})
+        return self.market_data[["symbol", "fiscal_period"]].assign(**{"p/b": kpi})
 
     def get_pfcf(self):
         kpi = self._clean_inf(
-            self.market_data["Market_Capitalization"]
+            self.market_data["market_capitalization"]
             / self.market_data["free_cash_flow"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(**{"P/FCF": kpi})
+        return self.market_data[["symbol", "fiscal_period"]].assign(**{"p/fcf": kpi})
 
     def get_pcf(self):
         kpi = self._clean_inf(
-            self.market_data["Market_Capitalization"] / self.market_data["cash_flow"]
+            self.market_data["market_capitalization"] / self.market_data["cash_flow"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(**{"P/CF": kpi})
+        return self.market_data[["symbol", "fiscal_period"]].assign(**{"p/cf": kpi})
 
     def get_ev_to_sales(self):
-        ev = self.market_data["Market_Capitalization"] + self.market_data["net_debt"]
+        ev = self.market_data["market_capitalization"] + self.market_data["net_debt"]
         kpi = self._clean_inf(ev / self.market_data["total_revenue"])
-        return self.market_data[["Symbol", "fiscal_period"]].assign(**{"EV/S": kpi})
+        return self.market_data[["symbol", "fiscal_period"]].assign(**{"ev/s": kpi})
 
     def get_eps(self):
         kpi = self._clean_inf(
-            self.market_data["net_income"] / self.market_data["Number_of_Shares"]
+            self.market_data["net_income"] / self.market_data["number_of_shares"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(EPS=kpi)
+        return self.market_data[["symbol", "fiscal_period"]].assign(eps=kpi)
 
     def get_dividend_yield(self):
         kpi = self._clean_inf(
             self.market_data["dividend_amount"]
-            * self.market_data["Number_of_Shares"]
-            / self.market_data["Market_Capitalization"]
+            * self.market_data["number_of_shares"]
+            / self.market_data["market_capitalization"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(dividend_yield=kpi)
+        return self.market_data[["symbol", "fiscal_period"]].assign(dividend_yield=kpi)
 
     def get_dividend_payout(self):
         kpi = self._clean_inf(
             self.market_data["dividend_amount"]
-            * self.market_data["Number_of_Shares"]
+            * self.market_data["number_of_shares"]
             / self.market_data["net_income"]
         )
-        return self.market_data[["Symbol", "fiscal_period"]].assign(dividend_payout=kpi)
+        return self.market_data[["symbol", "fiscal_period"]].assign(dividend_payout=kpi)
 
     def process_kpis(self) -> pd.DataFrame:
         kpi_frames = [
@@ -510,9 +511,9 @@ class ProcessFinancials:
 
         df = kpi_frames[0]
         for frame in kpi_frames[1:]:
-            df = df.merge(frame, on=["Symbol", "fiscal_period"], how="outer")
+            df = df.merge(frame, on=["symbol", "fiscal_period"], how="outer")
 
-        latest_period = df.groupby("Symbol")["fiscal_period"].transform("max")
+        latest_period = df.groupby("symbol")["fiscal_period"].transform("max")
         df = df.loc[df["fiscal_period"] == latest_period]
         return df.drop(columns=["fiscal_period"])
 
@@ -534,13 +535,13 @@ class ProcessFinancials:
         }
 
         client = get_client()
-        pull_warehouse(client, FUNDAMENTALS_WAREHOUSE_NAME, BUCKET_READY)
+        pull_warehouse(client, FUNDAMENTAL_WAREHOUSE_NAME, BUCKET_READY)
         con = duckdb.connect(
             str(
                 ROOT_PATH
                 / "data"
                 / "warehouse"
-                / f"{FUNDAMENTALS_WAREHOUSE_NAME}.duckdb"
+                / f"{FUNDAMENTAL_WAREHOUSE_NAME}.duckdb"
             )
         )
         try:
@@ -548,12 +549,12 @@ class ProcessFinancials:
                 con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
         finally:
             con.close()
-        push_warehouse(client, FUNDAMENTALS_WAREHOUSE_NAME, BUCKET_READY)
+        push_warehouse(client, FUNDAMENTAL_WAREHOUSE_NAME, BUCKET_READY)
 
 
 def main() -> None:
-    setup_logging("process_financials")
-    processor = ProcessFinancials()
+    setup_logging("process_fundamental")
+    processor = ProcessFundamental()
     processor.save_fundamentals()
 
 

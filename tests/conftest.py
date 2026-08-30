@@ -3,26 +3,26 @@ from pathlib import Path
 import pytest
 from moto import mock_aws
 
-import src.extract.extract_daily as extract_daily_module
 import src.extract.extract_financials as extract_financials_module
+import src.extract.extract_reports as extract_reports_module
 import src.scrape.scrape_boursenews as scrape_boursenews_module
 import src.scrape.scrape_leboursier as scrape_leboursier_module
-import src.scrape.scrape_tv as scrape_tv_module
+import src.scrape.scrape_ohlcv as scrape_ohlcv_module
 import src.storage.client as client_module
 import src.storage.warehouse as warehouse_module
-import src.transform.process_daily as process_daily_module
-import src.transform.process_financials as process_financials_module
+import src.transform.process_fundamental as process_fundamental_module
+import src.transform.process_market as process_market_module
 from src.constants import BUCKET_EXTRACTED, BUCKET_READY, BUCKET_SCRAPED
 
 ROOT_PATH_MODULES = (
     warehouse_module,
     scrape_boursenews_module,
     scrape_leboursier_module,
-    scrape_tv_module,
-    extract_daily_module,
+    scrape_ohlcv_module,
+    extract_reports_module,
     extract_financials_module,
-    process_daily_module,
-    process_financials_module,
+    process_market_module,
+    process_fundamental_module,
 )
 
 

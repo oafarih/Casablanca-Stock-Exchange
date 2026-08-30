@@ -12,7 +12,7 @@ from src.storage.client import get_client, object_exists
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-DAILY_BULLETIN_KEY = lambda date_str: f"daily_bulletins/{date_str}_daily_report.pdf"
+REPORT_KEY = lambda date_str: f"reports/{date_str}_daily_report.pdf"
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
             continue
 
         date_str = current.strftime("%Y-%m-%d")
-        key = DAILY_BULLETIN_KEY(date_str)
+        key = REPORT_KEY(date_str)
 
         if object_exists(client, BUCKET_SCRAPED, key):
             logger.debug(f"Already exists: {key}")
@@ -75,7 +75,7 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
 
 
 def main():
-    setup_logging("scrape_cse")
+    setup_logging("scrape_reports")
     client = get_client()
     session = requests.Session()
 

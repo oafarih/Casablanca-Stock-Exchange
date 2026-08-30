@@ -17,11 +17,11 @@ from src.storage.warehouse import (
     push_warehouse,
 )
 
-WAREHOUSE_NAME = "tv_financials"
-FACT_FINANCIALS_STATEMENTS = "fact_financials_statements"
-FACT_FINANCIALS_DIVIDENDS = "fact_financials_dividends"
-TV_FINANCIALS_PREFIX = "tv_financials/"
-TV_FINANCIALS_KEY = lambda symbol: f"{TV_FINANCIALS_PREFIX}{symbol}.json"
+WAREHOUSE_NAME = "financials"
+FACT_STATEMENTS = "fact_statements"
+FACT_DIVIDENDS = "fact_dividends"
+FINANCIALS_PREFIX = "financials/"
+FINANCIALS_KEY = lambda symbol: f"{FINANCIALS_PREFIX}{symbol}.json"
 INGESTED_FINANCIALS_TABLE = "_ingested_financials"
 
 logger = logging.getLogger(__name__)
@@ -48,16 +48,16 @@ DIVIDENDS_COLS = [
 
 def ensure_tables(con) -> None:
     con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_FINANCIALS_STATEMENTS} (
-            Symbol VARCHAR,
+        CREATE TABLE IF NOT EXISTS {FACT_STATEMENTS} (
+            symbol VARCHAR,
             fiscal_period VARCHAR,
             metric VARCHAR,
             value DOUBLE
         )
     """)
     con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_FINANCIALS_DIVIDENDS} (
-            Symbol VARCHAR,
+        CREATE TABLE IF NOT EXISTS {FACT_DIVIDENDS} (
+            symbol VARCHAR,
             dividend_ex_date DATE,
             dividend_payment_date DATE,
             dividend_type VARCHAR,
@@ -67,7 +67,7 @@ def ensure_tables(con) -> None:
     ensure_ingested_table(con, INGESTED_FINANCIALS_TABLE)
     con.execute(f"""
         INSERT INTO {INGESTED_FINANCIALS_TABLE} (source_key)
-        SELECT DISTINCT Symbol FROM {FACT_FINANCIALS_STATEMENTS}
+        SELECT DISTINCT symbol FROM {FACT_STATEMENTS}
         ON CONFLICT (source_key) DO NOTHING
     """)
 
@@ -79,7 +79,7 @@ def already_extracted(con, symbol: str) -> bool:
 def list_financials_symbols(client) -> list[str]:
     symbols: list[str] = []
     paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix=TV_FINANCIALS_PREFIX):
+    for page in paginator.paginate(Bucket=BUCKET_SCRAPED, Prefix=FINANCIALS_PREFIX):
         for obj in page.get("Contents", []):
             key = obj["Key"]
             if key.endswith(".json"):
@@ -88,7 +88,7 @@ def list_financials_symbols(client) -> list[str]:
 
 
 def extract_financials(con, client, symbol: str) -> bool:
-    key = TV_FINANCIALS_KEY(symbol)
+    key = FINANCIALS_KEY(symbol)
     raw_bytes = client.get_object(Bucket=BUCKET_SCRAPED, Key=key)["Body"].read()
     financial_data = json.loads(raw_bytes)["financial_data"]
 
@@ -129,15 +129,15 @@ def extract_financials(con, client, symbol: str) -> bool:
         dividends["dividend_payment_date"], unit="s"
     ).dt.floor("D")
     dividends = dividends.sort_values("dividend_ex_date")
-    dividends.insert(0, "Symbol", symbol)
+    dividends.insert(0, "symbol", symbol)
 
     statements = financials.melt(
         id_vars="fiscal_period", var_name="metric", value_name="value"
     )
-    statements.insert(0, "Symbol", symbol)
+    statements.insert(0, "symbol", symbol)
 
-    con.execute(f"INSERT INTO {FACT_FINANCIALS_STATEMENTS} SELECT * FROM statements")
-    con.execute(f"INSERT INTO {FACT_FINANCIALS_DIVIDENDS} SELECT * FROM dividends")
+    con.execute(f"INSERT INTO {FACT_STATEMENTS} SELECT * FROM statements")
+    con.execute(f"INSERT INTO {FACT_DIVIDENDS} SELECT * FROM dividends")
     mark_ingested(con, INGESTED_FINANCIALS_TABLE, symbol)
     return True
 
@@ -155,7 +155,7 @@ def main() -> None:
     symbols = list_financials_symbols(client)
     pending = [s for s in symbols if not already_extracted(con, s)]
     logger.info(
-        f"{len(symbols)} symbol(s) in {BUCKET_SCRAPED}/{TV_FINANCIALS_PREFIX}, "
+        f"{len(symbols)} symbol(s) in {BUCKET_SCRAPED}/{FINANCIALS_PREFIX}, "
         f"{len(pending)} pending extraction."
     )
 
