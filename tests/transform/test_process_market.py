@@ -160,6 +160,7 @@ def process_market():
                 "asset": "AFRIQUIA GAZ",
                 "date": DATES[0],
                 "market": "Central",
+                "price": 500,
                 "quantity": 1000,
                 "quantity_mad": 500000,
                 "number_of_contracts": 5,
@@ -168,6 +169,7 @@ def process_market():
                 "asset": "AFRIQUIA GAZ",
                 "date": DATES[1],
                 "market": "Central",
+                "price": 505,
                 "quantity": 800,
                 "quantity_mad": 404000,
                 "number_of_contracts": 4,
@@ -176,6 +178,7 @@ def process_market():
                 "asset": "AFRIQUIA GAZ",
                 "date": DATES[2],
                 "market": "Central",
+                "price": 508,
                 "quantity": 900,
                 "quantity_mad": 457200,
                 "number_of_contracts": 6,
@@ -184,6 +187,7 @@ def process_market():
                 "asset": "ATTIJARIWAFA BANK",
                 "date": DATES[0],
                 "market": "Central",
+                "price": 120,
                 "quantity": 2000,
                 "quantity_mad": 240000,
                 "number_of_contracts": 10,
@@ -192,6 +196,7 @@ def process_market():
                 "asset": "ATTIJARIWAFA BANK",
                 "date": DATES[1],
                 "market": "Central",
+                "price": 100,
                 "quantity": 2500,
                 "quantity_mad": 250000,
                 "number_of_contracts": 12,
@@ -200,6 +205,7 @@ def process_market():
                 "asset": "ATTIJARIWAFA BANK",
                 "date": DATES[2],
                 "market": "Central",
+                "price": 105,
                 "quantity": 2200,
                 "quantity_mad": 231000,
                 "number_of_contracts": 11,
@@ -208,6 +214,7 @@ def process_market():
                 "asset": "AUTO HALL",
                 "date": DATES[0],
                 "market": "Central",
+                "price": 200,
                 "quantity": 500,
                 "quantity_mad": 100000,
                 "number_of_contracts": 3,
@@ -216,6 +223,7 @@ def process_market():
                 "asset": "AUTO HALL",
                 "date": DATES[1],
                 "market": "Central",
+                "price": 105,
                 "quantity": 1200,
                 "quantity_mad": 126000,
                 "number_of_contracts": 6,
@@ -224,6 +232,7 @@ def process_market():
                 "asset": "AUTO HALL",
                 "date": DATES[2],
                 "market": "Central",
+                "price": 108,
                 "quantity": 1100,
                 "quantity_mad": 118800,
                 "number_of_contracts": 5,
@@ -232,6 +241,7 @@ def process_market():
                 "asset": "AUTO HALL",
                 "date": DATES[2],
                 "market": "Block",
+                "price": 108,
                 "quantity": 5000,
                 "quantity_mad": 540000,
                 "number_of_contracts": 1,
@@ -331,6 +341,80 @@ def test_process_bonus_share_events_detects_and_backdates(process_market):
     assert backdated == 1_200_000
 
 
+def _order_row(df, asset, date, market="Central"):
+    return df.loc[
+        (df["asset"] == asset) & (df["date"] == pd.to_datetime(date)) & (df["market"] == market)
+    ].iloc[0]
+
+
+def test_get_orders_has_same_columns_as_fact_transactions(process_market):
+    df_market = process_market.get_market()
+    df_orders = process_market.get_orders(df_market)
+    assert list(df_orders.columns) == [
+        "asset",
+        "price",
+        "quantity",
+        "quantity_mad",
+        "number_of_contracts",
+        "market",
+        "date",
+    ]
+
+
+def test_get_orders_leaves_events_free_asset_unchanged(process_market):
+    df_market = process_market.get_market()
+    df_orders = process_market.get_orders(df_market)
+
+    row = _order_row(df_orders, "AFRIQUIA GAZ", DATES[0])
+    assert row["price"] == pytest.approx(500)
+    assert row["quantity"] == pytest.approx(1000)
+    assert row["quantity_mad"] == pytest.approx(500000)
+
+
+def test_get_orders_normalizes_stock_split(process_market):
+    df_market = process_market.get_market()
+    df_orders = process_market.get_orders(df_market)
+
+    before = _order_row(df_orders, "AUTO HALL", DATES[0])
+    assert before["price"] == pytest.approx(100.0)
+    assert before["quantity"] == pytest.approx(1000.0)
+
+    after = _order_row(df_orders, "AUTO HALL", DATES[1])
+    assert after["price"] == pytest.approx(105.0)
+    assert after["quantity"] == pytest.approx(1200.0)
+
+
+def test_get_orders_normalizes_bonus_share_price_drop(process_market):
+    df_market = process_market.get_market()
+    df_orders = process_market.get_orders(df_market)
+
+    before = _order_row(df_orders, "ATTIJARIWAFA BANK", DATES[0])
+    assert before["price"] == pytest.approx(100.0)
+    assert before["quantity"] == pytest.approx(2400.0)
+
+    after = _order_row(df_orders, "ATTIJARIWAFA BANK", DATES[1])
+    assert after["price"] == pytest.approx(100.0)
+    assert after["quantity"] == pytest.approx(2500.0)
+
+
+def test_get_orders_leaves_quantity_mad_unadjusted(process_market):
+    df_market = process_market.get_market()
+    df_orders = process_market.get_orders(df_market)
+
+    row = _order_row(df_orders, "ATTIJARIWAFA BANK", DATES[0])
+    assert row["quantity_mad"] == pytest.approx(240000)
+
+
+def test_get_orders_keeps_every_market_row(process_market):
+    df_market = process_market.get_market()
+    df_orders = process_market.get_orders(df_market)
+    assert len(df_orders) == len(process_market.df_transactions)
+
+    block_row = _order_row(df_orders, "AUTO HALL", DATES[2], market="Block")
+    assert block_row["price"] == pytest.approx(108.0)
+    assert block_row["quantity"] == pytest.approx(5000.0)
+
+
 def test_save_market_writes_fact_market_to_cse_ready(
         process_market, s3_client, warehouse_path
     ):
@@ -344,3 +428,20 @@ def test_save_market_writes_fact_market_to_cse_ready(
     count = con.execute("SELECT COUNT(*) FROM fact_market").fetchone()[0]
     con.close()
     assert count == len(df)
+
+
+def test_save_orders_writes_fact_orders_to_cse_ready(
+        process_market, s3_client, warehouse_path
+    ):
+    df_market = process_market.get_market()
+    df_orders = process_market.get_orders(df_market)
+    process_market.save_market(df_market)
+    process_market.save_orders(df_orders)
+
+    obj = s3_client.get_object(Bucket="cse-ready", Key="market.duckdb")
+    assert obj["ContentLength"] > 0
+
+    con = duckdb.connect(str(warehouse_path / "market.duckdb"), read_only=True)
+    count = con.execute("SELECT COUNT(*) FROM fact_orders").fetchone()[0]
+    con.close()
+    assert count == len(df_orders)

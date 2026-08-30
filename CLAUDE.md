@@ -98,7 +98,11 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    notebooks/analysis code. Both also write their output back out, each with a `main()` for
    running as a daily pipeline step, overwriting (not appending — the full result is recomputed
    from source warehouses each run) their own warehouse in `cse-ready`:
-   - `ProcessMarket.save_market()` → `market.duckdb` (table `fact_market`). Run
+   - `ProcessMarket.save_market()` → `market.duckdb` (table `fact_market`), and
+     `ProcessMarket.save_orders()` → the same `market.duckdb` (table `fact_orders` — the
+     `reports.duckdb` `fact_transactions` rows with `price`/`quantity` normalized by the same
+     per-`(asset, date)` ratio `fact_market`'s `close` was, derived from `close` / raw close so
+     it can never drift out of sync with whatever `get_market()` actually did). Run
      `python -m src.transform.process_market` after `extract_reports.py`.
    - `ProcessFundamental.save_fundamentals()` → `fundamental.duckdb` (income
      statement/balance sheet/cash flow tables plus component breakdowns, and `fact_kpis` — one
@@ -147,10 +151,10 @@ restarts/rebuilds. Three buckets, each versioned:
 |---|---|
 | `cse-scraped` | Raw bulletin PDFs under `reports/` and TradingView financials JSON under `financials/` (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles. |
 | `cse-extracted` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated extraction from daily PDFs; `financials.duckdb` (`fact_statements`, `fact_dividends`) — parsed TradingView financials from `extract_financials.py`. |
-| `cse-ready` | `ohlcv.duckdb` (`fact_stock`, `fact_index`), `info.csv` (symbol manifest driving `scrape_ohlcv.py`), `market.duckdb` (table `fact_market` — normalized daily prices from `process_market.py`), `fundamental.duckdb` (statement tables + `fact_kpis` from `process_fundamental.py`). |
+| `cse-ready` | `ohlcv.duckdb` (`fact_stock`, `fact_index`), `info.csv` (symbol manifest driving `scrape_ohlcv.py`), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`), `fundamental.duckdb` (statement tables + `fact_kpis` from `process_fundamental.py`). |
 
-`data/` is gitignored entirely — `data/raw/`, `data/warehouse/`, `data/buckets/`,
-`data/dagster_home/` are all local working state, not committed. A fresh clone needs
+`data/` is gitignored entirely — `data/warehouse/`, `data/buckets/`, `data/dagster_home/` are all
+local working state, not committed. A fresh clone needs
 `docker compose up -d` plus a real `.env` before any script will run; `pull_warehouse()` calls
 will otherwise start from an empty database rather than failing, so a missing `.env`/container is
 more likely to surface as "why is my data empty" than as an explicit error — check `.env` and

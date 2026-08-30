@@ -16,6 +16,7 @@ FACT_PRICES = "fact_prices"
 FACT_TRANSACTIONS = "fact_transactions"
 FACT_INDEX = "fact_index"
 FACT_MARKET = "fact_market"
+FACT_ORDERS = "fact_orders"
 
 logger = logging.getLogger(__name__)
 
@@ -426,6 +427,41 @@ class ProcessMarket:
         df = self._compute_spread_metrics(df)
         return df.sort_values(["date", "asset"], ignore_index=True)
 
+    def get_orders(self, df_market: pd.DataFrame) -> pd.DataFrame:
+        # df_market must come from get_market() — its close column already carries
+        # the split/bonus adjustment; the ratio against the raw close here is what
+        # normalizes price/quantity below, so this can't run standalone.
+        raw_close = self.df_prices[["asset", "date", "close"]].rename(
+            columns={"close": "raw_close"}
+        )
+        price_ratio = df_market[["asset", "date", "close"]].merge(
+            raw_close, on=["asset", "date"], how="left"
+        )
+        price_ratio["price_ratio"] = price_ratio["close"] / price_ratio["raw_close"]
+
+        orders = self.df_transactions[
+            [
+                "asset",
+                "price",
+                "quantity",
+                "quantity_mad",
+                "number_of_contracts",
+                "market",
+                "date",
+            ]
+        ].merge(
+            price_ratio[["asset", "date", "price_ratio"]],
+            on=["asset", "date"],
+            how="left",
+        )
+        orders["price_ratio"] = orders["price_ratio"].fillna(1.0)
+        orders["price"] = orders["price"] * orders["price_ratio"]
+        orders["quantity"] = orders["quantity"] / orders["price_ratio"]
+
+        return orders.drop(columns=["price_ratio"]).sort_values(
+            ["date", "asset"], ignore_index=True
+        )
+
     def save_market(self, df: pd.DataFrame) -> None:
         client = get_client()
         pull_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
@@ -438,12 +474,26 @@ class ProcessMarket:
             con.close()
         push_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
 
+    def save_orders(self, df: pd.DataFrame) -> None:
+        client = get_client()
+        pull_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
+        con = duckdb.connect(
+            str(ROOT_PATH / "data" / "warehouse" / f"{MARKET_WAREHOUSE_NAME}.duckdb")
+        )
+        try:
+            con.execute(f"CREATE OR REPLACE TABLE {FACT_ORDERS} AS SELECT * FROM df")
+        finally:
+            con.close()
+        push_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
+
 
 def main() -> None:
     setup_logging("process_market")
     processor = ProcessMarket()
-    df = processor.get_market()
-    processor.save_market(df)
+    df_market = processor.get_market()
+    df_orders = processor.get_orders(df_market)
+    processor.save_market(df_market)
+    processor.save_orders(df_orders)
 
 
 if __name__ == "__main__":

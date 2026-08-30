@@ -72,34 +72,25 @@ Full architecture notes (why each stage is shaped the way it is) live in `CLAUDE
 
 ## Local data directory
 
-The `data/` directory is **gitignored**; create it locally. Typical layout after running the tools:
+The `data/` directory is **gitignored**; create it locally (`docker compose up -d` creates
+`buckets/`/`dagster_home/` on its own; `warehouse/` is created by whichever script runs first).
+Typical layout after running the tools:
 
 ```
 data/
-├── raw/
-│   ├── daily/     # *_daily_report.pdf — legacy local copies; scraper no longer writes here
-│   ├── news/      # boursenews.json — legacy local copy; scrape_boursenews.py no longer writes here
-│   └── ohlcv/
-│       ├── info.csv   # columns: exchange, symbol, type (stock|index), asset, sector, sector_abbreviation
-│       ├── stocks/    # legacy per-symbol CSVs; scrape_ohlcv.py no longer reads/writes here
-│       └── indices/   # legacy per-symbol CSVs; scrape_ohlcv.py no longer reads/writes here
 ├── warehouse/     # local DuckDB files, see below
-└── buckets/       # buckets container's on-disk data, see below
+├── buckets/       # buckets container's on-disk data, see "Storage backend" below
+└── dagster_home/  # Dagster's own state (schedules, run history), see "Orchestration" below
 ```
-
-Two more subdirectories, alongside `raw/`, hold local state that isn't Python-script-managed
-input data:
 
 - `data/warehouse/` — local DuckDB files, one per named warehouse, each synced to a bucket at
   the start/end of the script that owns it: `reports.duckdb` / `financials.duckdb` ↔
   `cse-extracted`, `ohlcv.duckdb` / `market.duckdb` / `fundamental.duckdb` ↔ `cse-ready`,
   `boursenews.duckdb` / `leboursier.duckdb` ↔ `cse-scraped` (under `news/`). See
   `src/storage/warehouse.py`.
-- `data/buckets/` — the buckets container's own on-disk data (see "Storage backend" below).
 
 Paths are defined in `src/constants.py`: `ROOT_PATH` is the repo root; everything else
-(`data/raw/...`, `data/warehouse/...`) is built from it per-script rather than centralized in one
-constant.
+(`data/warehouse/...`) is built from it per-script rather than centralized in one constant.
 
 ---
 
@@ -148,7 +139,7 @@ changed. This starts four containers:
 |---|---|
 | `cse-scraped` | Raw daily bulletin PDFs under `reports/` (immutable source of truth); raw TradingView financials JSON under `financials/` (one file per symbol, from `scrape_financials.py`); and `news/boursenews.duckdb` / `news/leboursier.duckdb` — scraped boursenews.ma / medias24.com articles. |
 | `cse-extracted` | `reports.duckdb` (tables `fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated tables extracted from the daily PDFs; `financials.duckdb` (tables `fact_statements` and `fact_dividends`) — parsed TradingView financials history from `extract_financials.py`. |
-| `cse-ready` | `ohlcv.duckdb` (tables `fact_stock` and `fact_index`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `market.duckdb` (table `fact_market`) — normalized daily OHLCV/market-cap/dominance metrics from `process_market.py`; `fundamental.duckdb` — income statement/balance sheet/cash flow tables (plus component breakdowns) and the `fact_kpis` table from `process_fundamental.py`. |
+| `cse-ready` | `ohlcv.duckdb` (tables `fact_stock` and `fact_index`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `market.duckdb` (tables `fact_market` and `fact_orders`) — normalized daily OHLCV/market-cap/dominance metrics and split/bonus-normalized individual transactions from `process_market.py`; `fundamental.duckdb` — income statement/balance sheet/cash flow tables (plus component breakdowns) and the `fact_kpis` table from `process_fundamental.py`. |
 
 All are versioned for the same reason: an accidental overwrite or a bad pipeline run is
 recoverable, not destructive. To add or rename a bucket later, edit the `for b in ...` list in
@@ -341,8 +332,8 @@ python -m src.scrape.scrape_ohlcv
 
 Reads `cse-ready/info.csv` straight from the bucket (columns: `exchange`, `symbol`, `type`,
 `asset`, `sector`, `sector_abbreviation` — `type` is `stock` or `index`) to know which
-symbols to pull — not the local `data/raw/ohlcv/info.csv` copy, so this always runs against
-the shared canonical manifest, including on a machine that never had that file locally. Then:
+symbols to pull, so this always runs against the shared canonical manifest, including on a
+machine that's never run any script before. Then:
 
 1. Downloads `cse-ready/ohlcv.duckdb` to `data/warehouse/` if no local copy exists yet.
 2. For each symbol, pulls daily bars via `tvDatafeed` into whichever table matches its
@@ -470,8 +461,18 @@ prices with transactions, detects and backdates bonus-share events, normalizes p
 par-value splits and bonus shares, and computes market-cap/turnover/dominance/spread metrics.
 `save_market()` then writes the result as table `fact_market` in `cse-ready/market.duckdb` —
 overwriting it (`CREATE OR REPLACE TABLE`) rather than appending, since the full history is
-recomputed from `reports.duckdb` on every run, not incrementally extended. Run this
-daily, after `extract_reports.py`, so `market.duckdb` reflects the latest bulletin.
+recomputed from `reports.duckdb` on every run, not incrementally extended.
+
+`get_orders(df_market)` takes that `fact_market` result and produces `fact_orders` — the same
+individual-transaction rows as `reports.duckdb`'s `fact_transactions` (`asset`, `price`,
+`quantity`, `quantity_mad`, `number_of_contracts`, `market`, `date`), but with `price` and
+`quantity` normalized by the same per-`(asset, date)` ratio `fact_market`'s `close` was adjusted
+by (derived from `close` / raw close, so it's automatically consistent with whatever split/bonus
+adjustment `get_market()` actually applied — both split and bonus events adjust `quantity`,
+inversely to `price`). `quantity_mad` is left as originally recorded, since it's the actual MAD
+value exchanged at the time and `price x quantity` is invariant under the adjustment.
+`save_orders()` writes it to the same `market.duckdb` as `fact_orders`. Run this daily, after
+`extract_reports.py`, so `market.duckdb` reflects the latest bulletin.
 
 ### 9. Fundamentals & KPIs (`src/transform/process_fundamental.py`)
 
