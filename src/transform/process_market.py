@@ -428,9 +428,6 @@ class ProcessMarket:
         return df.sort_values(["date", "asset"], ignore_index=True)
 
     def get_orders(self, df_market: pd.DataFrame) -> pd.DataFrame:
-        # df_market must come from get_market() — its close column already carries
-        # the split/bonus adjustment; the ratio against the raw close here is what
-        # normalizes price/quantity below, so this can't run standalone.
         raw_close = self.df_prices[["asset", "date", "close"]].rename(
             columns={"close": "raw_close"}
         )
