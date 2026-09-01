@@ -8,9 +8,6 @@ from src.constants import BUCKET_EXTRACTED, BUCKET_SCRAPED, ROOT_PATH
 from src.logging_config import setup_logging
 from src.storage.client import get_client
 from src.storage.warehouse import (
-    already_ingested as warehouse_already_ingested,
-)
-from src.storage.warehouse import (
     ensure_ingested_table,
     mark_ingested,
     pull_warehouse,
@@ -70,10 +67,6 @@ def ensure_tables(con) -> None:
         SELECT DISTINCT symbol FROM {FACT_STATEMENTS}
         ON CONFLICT (source_key) DO NOTHING
     """)
-
-
-def already_extracted(con, symbol: str) -> bool:
-    return warehouse_already_ingested(con, INGESTED_FINANCIALS_TABLE, symbol)
 
 
 def list_financials_symbols(client) -> list[str]:
@@ -153,14 +146,12 @@ def main() -> None:
     ensure_tables(con)
 
     symbols = list_financials_symbols(client)
-    pending = [s for s in symbols if not already_extracted(con, s)]
     logger.info(
         f"{len(symbols)} symbol(s) in {BUCKET_SCRAPED}/{FINANCIALS_PREFIX}, "
-        f"{len(pending)} pending extraction."
     )
 
     extracted = 0
-    for symbol in pending:
+    for symbol in symbols:
         try:
             if extract_financials(con, client, symbol):
                 logger.info(f"Extracted {symbol}")
