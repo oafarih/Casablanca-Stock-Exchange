@@ -45,13 +45,15 @@ python -m src.scrape.scrape_financials   # Selenium/TradingView financials JSON 
 python -m src.extract.extract_financials # parse financials JSON -> financials.duckdb -> cse-extracted
 python -m src.scrape.scrape_boursenews   # boursenews.ma articles -> boursenews.duckdb -> cse-scraped
 python -m src.scrape.scrape_leboursier   # medias24.com "Le Boursier" articles -> leboursier.duckdb -> cse-scraped
+python -m src.scrape.scrape_live_market  # live quotes + transactions -> live_market.duckdb -> cse-scraped
 python -m src.transform.process_market      # normalize daily prices -> market.duckdb -> cse-ready
 python -m src.transform.process_fundamental # fundamentals + KPI ratios -> fundamental.duckdb -> cse-ready
 ```
 
 Each of the above can still be run directly on the host as shown. They're also orchestrated by
 Dagster (`src/orchestration/`) as containerized, scheduled jobs — see "Orchestration" below and
-README.md for the full setup.
+README.md for the full setup — except `scrape_live_market.py`, which is standalone/manual-only for
+now, not wired into either schedule.
 
 Full step-by-step usage, bucket layout, and the `.env` variables the buckets container needs
 (`BUCKETS_ROOT_USER`, `BUCKETS_ROOT_PASSWORD`, `BUCKETS_ENDPOINT`) are documented in `README.md` —
@@ -74,7 +76,19 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    sections in README.md for why. `scrape_reports.py` and `scrape_financials.py` have no DuckDB
    warehouse at all and dedup purely via `object_exists()`/re-upload; `scrape_ohlcv.py` dedups
    incrementally per `(Symbol, Date)` directly against its own fact tables (`fact_stock`,
-   `fact_index`) — none of the three use the `_ingested_*` pattern.
+   `fact_index`) — none of the three use the `_ingested_*` pattern. `scrape_live_market.py` also
+   parses inline rather than doing a separate extract step: both `https://www.casablanca-bourse.com/live-market/actions/`
+   and `.../transactions` embed their full data as JSON in a `drupalSettings` script tag on a
+   plain GET (no Selenium, no pagination — the "many pages" on the transactions page is a
+   client-side pager over data that's already all loaded in one request), which it parses into
+   `live_market.duckdb` (`live/live_market.duckdb` under `cse-scraped`), filtering both tables to
+   symbols present in `cse-ready/info.csv` (`type == "stock"`, via `scrape_ohlcv.py`'s
+   `load_info_csv()`). Its two tables don't share a storage model: `fact_live_actions` is a pure
+   time-series append (`scraped_at` per run, no dedup — each run is a new intraday snapshot),
+   while `fact_live_transactions` deletes and re-inserts each day's rows on every run (like
+   `scrape_ohlcv.py`'s `upsert_symbol_data`) rather than deduping per-trade, since individual
+   trades carry no unique ID and genuinely identical fills (same symbol/price/quantity/timestamp)
+   are common enough in the raw data that a composite key would silently drop real trades.
 2. **`src/extract/`** — parses raw files (`pdfplumber` for PDFs, `json`/`pandas` for TradingView
    dumps) into typed DuckDB fact tables. Idempotent: each extractor tracks what it has already
    ingested in an `_ingested_*` table (`_ingested_reports` for `extract_reports.py`,
@@ -149,7 +163,7 @@ restarts/rebuilds. Three buckets, each versioned:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw bulletin PDFs under `reports/` and TradingView financials JSON under `financials/` (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles. |
+| `cse-scraped` | Raw bulletin PDFs under `reports/` and TradingView financials JSON under `financials/` (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles — and `live/live_market.duckdb` (`fact_live_actions`, `fact_live_transactions`) from `scrape_live_market.py`. |
 | `cse-extracted` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated extraction from daily PDFs; `financials.duckdb` (`fact_statements`, `fact_dividends`) — parsed TradingView financials from `extract_financials.py`. |
 | `cse-ready` | `ohlcv.duckdb` (`fact_stock`, `fact_index`), `info.csv` (symbol manifest driving `scrape_ohlcv.py`), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`), `fundamental.duckdb` (statement tables + `fact_kpis` from `process_fundamental.py`). |
 
