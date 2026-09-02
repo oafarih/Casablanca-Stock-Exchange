@@ -14,6 +14,7 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 | **Financials data** | Captures each stock's TradingView financials (income statement, balance sheet, cash flow, dividends) via a Selenium/WebSocket capture, uploads the raw JSON, then extracts the fiscal-year history into a DuckDB warehouse. |
 | **News scraping** | Scrapes boursenews.ma and medias24.com "Le Boursier" market articles and stores them, deduplicated by URL, in a DuckDB warehouse per source. |
 | **Live market data** *(manual)* | Scrapes the exchange's own live-market pages (intraday quotes and today's transactions), filtered to symbols in `info.csv`, into a DuckDB warehouse — not yet on the Dagster schedule. |
+| **Market holidays** *(manual)* | Scrapes the exchange's current-year holiday calendar (fixed and lunar dates, confirmation status) into a DuckDB warehouse — not yet on the Dagster schedule. |
 | **Market normalization** | Rebuilds a clean, split/bonus-share-adjusted OHLCV table (with market-cap and dominance metrics) from the extracted daily bulletins into a `market.duckdb` warehouse. |
 | **Fundamentals & KPIs** | Builds income statement/balance sheet/cash flow tables from TradingView financials, and derives fundamental- and market-based KPIs (margins, returns, leverage, valuation multiples, dividend yield/payout) into a `fundamental.duckdb` warehouse. |
 
@@ -34,7 +35,8 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   │   ├── scrape_ohlcv.py        # TradingView OHLCV history
 │   │   ├── scrape_boursenews.py   # boursenews.ma news articles
 │   │   ├── scrape_leboursier.py   # medias24.com "Le Boursier" news articles
-│   │   └── scrape_live_market.py  # live quotes + today's transactions (manual, not scheduled)
+│   │   ├── scrape_live_market.py  # live quotes + today's transactions (manual, not scheduled)
+│   │   └── scrape_holidays.py     # market holiday calendar (manual, not scheduled)
 │   ├── extract/
 │   │   ├── extract_reports.py     # parses bulletin PDFs into DuckDB fact tables
 │   │   └── extract_financials.py  # parses TradingView financials JSON into DuckDB
@@ -62,7 +64,7 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 
 - `src/constants.py` — bucket names, official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`), and the industry-keyed financial statement column mappings `ProcessFundamental` selects from. Each script under `scrape/`/`extract/`/`transform/` additionally defines its *own* warehouse-name/table-name/bucket-key constants at the top of the file — see "Logging" below for the parallel `setup_logging()` convention.
 - `src/logging_config.py` — `setup_logging(name)`, called as the first line of every script's `main()`. See "Logging" below.
-- `src/scrape/` — fetches raw source material and uploads it as-is to `cse-scraped`, except the two news scrapers and `scrape_live_market.py`, which parse pages inline and store the result directly as a DuckDB warehouse (no separate extract step).
+- `src/scrape/` — fetches raw source material and uploads it as-is to `cse-scraped`, except the two news scrapers, `scrape_live_market.py`, and `scrape_holidays.py`, which parse pages inline and store the result directly as a DuckDB warehouse (no separate extract step).
 - `src/extract/` — parses raw PDFs/JSON with `pdfplumber`/`pandas` into typed DuckDB fact tables, idempotently (tracks what it's already ingested in an `_ingested_*` table via the shared helpers in `src/storage/warehouse.py`).
 - `src/storage/` — the S3 client (`client.py`) and pull/push-warehouse sync layer (`warehouse.py`) every extract/scrape/transform script depends on.
 - `src/transform/` — `ProcessMarket`/`ProcessFundamental` read a warehouse read-only, produce cleaned/joined DataFrames, and write their own derived warehouses back to `cse-ready`.
@@ -88,8 +90,9 @@ data/
 - `data/warehouse/` — local DuckDB files, one per named warehouse, each synced to a bucket at
   the start/end of the script that owns it: `reports.duckdb` / `financials.duckdb` ↔
   `cse-extracted`, `ohlcv.duckdb` / `market.duckdb` / `fundamental.duckdb` ↔ `cse-ready`,
-  `boursenews.duckdb` / `leboursier.duckdb` / `live_market.duckdb` ↔ `cse-scraped` (under
-  `news/` and `live/` respectively). See `src/storage/warehouse.py`.
+  `boursenews.duckdb` / `leboursier.duckdb` / `live_market.duckdb` / `holidays.duckdb` ↔
+  `cse-scraped` (under `news/`, `live/`, and `holidays/` respectively). See
+  `src/storage/warehouse.py`.
 
 Paths are defined in `src/constants.py`: `ROOT_PATH` is the repo root; everything else
 (`data/warehouse/...`) is built from it per-script rather than centralized in one constant.
@@ -139,7 +142,7 @@ changed. This starts four containers:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw daily bulletin PDFs under `reports/` (immutable source of truth); raw TradingView financials JSON under `financials/` (one file per symbol, from `scrape_financials.py`); `news/boursenews.duckdb` / `news/leboursier.duckdb` — scraped boursenews.ma / medias24.com articles; and `live/live_market.duckdb` (tables `fact_live_actions`, `fact_live_transactions`) — intraday quotes and today's transactions from `scrape_live_market.py`. |
+| `cse-scraped` | Raw daily bulletin PDFs under `reports/` (immutable source of truth); raw TradingView financials JSON under `financials/` (one file per symbol, from `scrape_financials.py`); `news/boursenews.duckdb` / `news/leboursier.duckdb` — scraped boursenews.ma / medias24.com articles; `live/live_market.duckdb` (tables `fact_live_actions`, `fact_live_transactions`) — intraday quotes and today's transactions from `scrape_live_market.py`; and `holidays/holidays.duckdb` (table `fact_holidays`) — the exchange's holiday calendar from `scrape_holidays.py`. |
 | `cse-extracted` | `reports.duckdb` (tables `fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated tables extracted from the daily PDFs; `financials.duckdb` (tables `fact_statements` and `fact_dividends`) — parsed TradingView financials history from `extract_financials.py`. |
 | `cse-ready` | `ohlcv.duckdb` (tables `fact_stock` and `fact_index`) and `info.csv` — TradingView OHLCV history and the symbol manifest that drives it; `market.duckdb` (tables `fact_market` and `fact_orders`) — normalized daily OHLCV/market-cap/dominance metrics and split/bonus-normalized individual transactions from `process_market.py`; `fundamental.duckdb` — income statement/balance sheet/cash flow tables (plus component breakdowns) and the `fact_kpis` table from `process_fundamental.py`. |
 
@@ -536,6 +539,27 @@ a client-side pager slicing data that's already all been fetched in one request.
    (same pattern as `scrape_ohlcv.py`'s `upsert_symbol_data`), leaving prior days untouched.
 4. Both tables live in `live/live_market.duckdb` in `cse-scraped`, uploaded back only if either
    fetch produced rows.
+
+Not currently wired into `src/orchestration/` — run it by hand, or add a schedule following the
+same `@asset` pattern as the other scrapers if you want it automated.
+
+### 11. Market holidays (`src/scrape/scrape_holidays.py`) — manual, not scheduled
+
+```bash
+python -m src.scrape.scrape_holidays
+```
+
+Scrapes `market-data/jours-feries`, which embeds the exchange's holiday calendar as JSON in the
+page's `drupalSettings` script tag (same technique as `scrape_live_market.py` — no Selenium).
+
+1. Parses `drupalSettings.boursenova.holidays` into `fact_holidays` (`date`, `label` — French,
+   `nature` — `"Fixe"` or `"Lunaire"`, `is_confirmed`, plus `scraped_at` for bookkeeping).
+2. The page only ever returns the **current** year's calendar — there's no year query param
+   support — and lunar-holiday dates start `is_confirmed = false`, getting confirmed later in the
+   year. So each run deletes that year's existing rows and re-inserts the fresh batch (same
+   per-period-replace pattern as `fact_live_transactions`, scoped by year instead of by day),
+   preserving any prior years' rows already collected by earlier runs.
+3. Writes to `holidays/holidays.duckdb` in `cse-scraped`, uploaded back only if rows were parsed.
 
 Not currently wired into `src/orchestration/` — run it by hand, or add a schedule following the
 same `@asset` pattern as the other scrapers if you want it automated.

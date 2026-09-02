@@ -46,14 +46,15 @@ python -m src.extract.extract_financials # parse financials JSON -> financials.d
 python -m src.scrape.scrape_boursenews   # boursenews.ma articles -> boursenews.duckdb -> cse-scraped
 python -m src.scrape.scrape_leboursier   # medias24.com "Le Boursier" articles -> leboursier.duckdb -> cse-scraped
 python -m src.scrape.scrape_live_market  # live quotes + transactions -> live_market.duckdb -> cse-scraped
+python -m src.scrape.scrape_holidays     # market holiday calendar -> holidays.duckdb -> cse-scraped
 python -m src.transform.process_market      # normalize daily prices -> market.duckdb -> cse-ready
 python -m src.transform.process_fundamental # fundamentals + KPI ratios -> fundamental.duckdb -> cse-ready
 ```
 
 Each of the above can still be run directly on the host as shown. They're also orchestrated by
 Dagster (`src/orchestration/`) as containerized, scheduled jobs — see "Orchestration" below and
-README.md for the full setup — except `scrape_live_market.py`, which is standalone/manual-only for
-now, not wired into either schedule.
+README.md for the full setup — except `scrape_live_market.py` and `scrape_holidays.py`, which are
+standalone/manual-only for now, not wired into either schedule.
 
 Full step-by-step usage, bucket layout, and the `.env` variables the buckets container needs
 (`BUCKETS_ROOT_USER`, `BUCKETS_ROOT_PASSWORD`, `BUCKETS_ENDPOINT`) are documented in `README.md` —
@@ -89,6 +90,14 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    `scrape_ohlcv.py`'s `upsert_symbol_data`) rather than deduping per-trade, since individual
    trades carry no unique ID and genuinely identical fills (same symbol/price/quantity/timestamp)
    are common enough in the raw data that a composite key would silently drop real trades.
+   `scrape_holidays.py` follows the same embedded-JSON, no-extract-step pattern for
+   `https://www.casablanca-bourse.com/market-data/jours-feries` (`drupalSettings.boursenova.holidays`)
+   into `fact_holidays` in `holidays.duckdb` (`holidays/holidays.duckdb` under `cse-scraped`). The
+   page only ever exposes the current year's calendar (no year query param support — tested and
+   confirmed), and lunar-holiday dates start `is_confirmed: false` and get confirmed later in the
+   year, so each run deletes that year's existing rows and re-inserts the fresh batch, same
+   per-period-replace pattern as `fact_live_transactions`, just scoped by year — this preserves
+   prior years' rows collected by earlier runs rather than overwriting the whole table.
 2. **`src/extract/`** — parses raw files (`pdfplumber` for PDFs, `json`/`pandas` for TradingView
    dumps) into typed DuckDB fact tables. Idempotent: each extractor tracks what it has already
    ingested in an `_ingested_*` table (`_ingested_reports` for `extract_reports.py`,
@@ -163,7 +172,7 @@ restarts/rebuilds. Three buckets, each versioned:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw bulletin PDFs under `reports/` and TradingView financials JSON under `financials/` (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles — and `live/live_market.duckdb` (`fact_live_actions`, `fact_live_transactions`) from `scrape_live_market.py`. |
+| `cse-scraped` | Raw bulletin PDFs under `reports/` and TradingView financials JSON under `financials/` (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles — `live/live_market.duckdb` (`fact_live_actions`, `fact_live_transactions`) from `scrape_live_market.py`, and `holidays/holidays.duckdb` (`fact_holidays`) from `scrape_holidays.py`. |
 | `cse-extracted` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated extraction from daily PDFs; `financials.duckdb` (`fact_statements`, `fact_dividends`) — parsed TradingView financials from `extract_financials.py`. |
 | `cse-ready` | `ohlcv.duckdb` (`fact_stock`, `fact_index`), `info.csv` (symbol manifest driving `scrape_ohlcv.py`), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`), `fundamental.duckdb` (statement tables + `fact_kpis` from `process_fundamental.py`). |
 
