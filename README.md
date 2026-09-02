@@ -197,7 +197,7 @@ Three jobs, all in `Africa/Casablanca` time, defined in `src/orchestration/defin
 |---|---|---|---|
 | `daily_pipeline` | `daily_schedule` | `0 18 * * *` — daily at 18:00, skipped on weekends/holidays | `scrape_reports`, `scrape_ohlcv`, `scrape_boursenews`, `scrape_leboursier`, `extract_reports`, `process_market`, `process_fundamental` |
 | `monthly_pipeline` | `monthly_schedule` | `0 0 1 * *` — midnight on the 1st | `scrape_financials`, `extract_financials`, `scrape_holidays` |
-| `live_pipeline` | `live_schedule` | `*/15 * * * *` — every 15 min, restricted to 09:30–15:30 on trading days | `scrape_live_market` |
+| `live_pipeline` | `live_schedule` | `*/15 * * * *` — every 15 min, restricted to 09:45–15:45 on trading days | `scrape_live_market` |
 
 `src/orchestration/assets.py` has one `@asset` per script; each asset's body is just a call to
 that script's existing `main()` — no logic lives in the orchestration layer itself. The real
@@ -231,13 +231,13 @@ Both build on one shared predicate:
   (e.g. before `scrape_holidays.py` has ever run).
 
 `should_run_daily` checks `is_trading_day` against the tick's date; `should_run_live` does the
-same plus requires the tick's time to fall within `09:30`–`15:30`. Both read
+same plus requires the tick's time to fall within `09:45`–`15:45`. Both read
 `context.scheduled_execution_time` — the schedule's nominal tick time, not wall-clock
 `datetime.now()` — so evaluation is deterministic regardless of when the daemon actually gets
 around to it. `monthly_schedule` has no `should_execute`; it always runs on its cron tick.
 
 Since `live_schedule`'s cron ticks every 15 minutes all day, every day, most of those ticks get
-skipped by `should_execute` outside the 09:30–15:30 trading-day window — that's expected, not a
+skipped by `should_execute` outside the 09:45–15:45 trading-day window — that's expected, not a
 sign anything's wrong; check the Dagster UI's tick history for a run of "skipped" ticks with a
 `should_execute function ... returned false` message rather than treating them as failures.
 
@@ -569,7 +569,7 @@ a client-side pager slicing data that's already all been fetched in one request.
 4. Both tables live in `live/live_market.duckdb` in `cse-scraped`, uploaded back only if either
    fetch produced rows.
 
-Also runnable by hand, but on `live_schedule` (every 15 minutes, 09:30–15:30 on trading days) via
+Also runnable by hand, but on `live_schedule` (every 15 minutes, 09:45–15:45 on trading days) via
 the `scrape_live_market` asset — see "Orchestration" above.
 
 ### 11. Market holidays (`src/scrape/scrape_holidays.py`)

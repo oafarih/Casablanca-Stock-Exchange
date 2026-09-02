@@ -153,7 +153,7 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    "is this a trading day" logic between cron syntax and code). `is_trading_day(day,
    holiday_dates)` is the shared predicate (weekday `< 5` and not in the holiday set);
    `should_run_live` additionally requires `context.scheduled_execution_time` to fall within
-   `09:30`–`15:30`. Both read `context.scheduled_execution_time` (the tick's nominal time, not
+   `09:45`–`15:45`. Both read `context.scheduled_execution_time` (the tick's nominal time, not
    wall-clock `datetime.now()`, so evaluation is deterministic) and call `get_holiday_dates()`,
    which pulls `holidays.duckdb` (a no-op once cached locally, same as every other
    `pull_warehouse()` call) and reads `fact_holidays` — an empty set, not an error, if that

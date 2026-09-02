@@ -10,8 +10,8 @@ from src.storage.client import get_client
 from src.storage.warehouse import pull_warehouse
 
 CASABLANCA_TZ = ZoneInfo("Africa/Casablanca")
-LIVE_MARKET_START = time(9, 30)
-LIVE_MARKET_END = time(15, 30)
+LIVE_MARKET_START = time(9, 45)
+LIVE_MARKET_END = time(15, 45)
 
 
 def get_holiday_dates(client) -> set[date]:
