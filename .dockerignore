@@ -35,5 +35,9 @@ tests/
 # Claude
 .claude/
 
+# Agents
+.agents/
+skills-lock.json
+
 # Worktrees
 .worktrees/
