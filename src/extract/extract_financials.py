@@ -80,6 +80,18 @@ def list_financials_symbols(client) -> list[str]:
     return sorted(symbols)
 
 
+def upsert_financials_data(
+        con, symbol: str, statements: pd.DataFrame, dividends: pd.DataFrame
+    ) -> bool:
+    if statements.empty and dividends.empty:
+        return False
+    con.execute(f"DELETE FROM {FACT_STATEMENTS} WHERE symbol = ?", [symbol])
+    con.execute(f"DELETE FROM {FACT_DIVIDENDS} WHERE symbol = ?", [symbol])
+    con.execute(f"INSERT INTO {FACT_STATEMENTS} SELECT * FROM statements")
+    con.execute(f"INSERT INTO {FACT_DIVIDENDS} SELECT * FROM dividends")
+    return True
+
+
 def extract_financials(con, client, symbol: str) -> bool:
     key = FINANCIALS_KEY(symbol)
     raw_bytes = client.get_object(Bucket=BUCKET_SCRAPED, Key=key)["Body"].read()
@@ -129,8 +141,7 @@ def extract_financials(con, client, symbol: str) -> bool:
     )
     statements.insert(0, "symbol", symbol)
 
-    con.execute(f"INSERT INTO {FACT_STATEMENTS} SELECT * FROM statements")
-    con.execute(f"INSERT INTO {FACT_DIVIDENDS} SELECT * FROM dividends")
+    upsert_financials_data(con, symbol, statements, dividends)
     mark_ingested(con, INGESTED_FINANCIALS_TABLE, symbol)
     return True
 

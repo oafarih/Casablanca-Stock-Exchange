@@ -1,12 +1,16 @@
 import json
 
 import duckdb
+import pandas as pd
 
 from src.extract.extract_financials import (
+    FACT_DIVIDENDS,
+    FACT_STATEMENTS,
     INGESTED_FINANCIALS_TABLE,
     ensure_tables,
     extract_financials,
     list_financials_symbols,
+    upsert_financials_data,
 )
 from src.storage.warehouse import already_ingested, mark_ingested
 
@@ -58,6 +62,82 @@ def test_extract_financials_parses_statements_and_dividends(s3_client, fixtures_
         "WHERE symbol = 'IAM' ORDER BY dividend_ex_date"
     ).fetchall()
     assert [row[0] for row in dividends] == [10.0, 12.0]
+    con.close()
+
+
+def test_extract_financials_replaces_rows_on_rerun_instead_of_duplicating(
+        s3_client, fixtures_dir
+    ):
+    fixture_path = fixtures_dir / "tv_financials_sample.json"
+    s3_client.put_object(
+        Bucket="cse-scraped",
+        Key="financials/IAM.json",
+        Body=fixture_path.read_bytes(),
+    )
+
+    con = duckdb.connect(":memory:")
+    ensure_tables(con)
+
+    extract_financials(con, s3_client, "IAM")
+    statements_after_first = con.execute(
+        "SELECT COUNT(*) FROM fact_statements WHERE symbol = 'IAM'"
+    ).fetchone()[0]
+    dividends_after_first = con.execute(
+        "SELECT COUNT(*) FROM fact_dividends WHERE symbol = 'IAM'"
+    ).fetchone()[0]
+
+    extract_financials(con, s3_client, "IAM")
+    statements_after_second = con.execute(
+        "SELECT COUNT(*) FROM fact_statements WHERE symbol = 'IAM'"
+    ).fetchone()[0]
+    dividends_after_second = con.execute(
+        "SELECT COUNT(*) FROM fact_dividends WHERE symbol = 'IAM'"
+    ).fetchone()[0]
+
+    assert statements_after_first > 0
+    assert dividends_after_first > 0
+    assert statements_after_second == statements_after_first
+    assert dividends_after_second == dividends_after_first
+    con.close()
+
+
+def test_upsert_financials_data_replaces_only_target_symbol():
+    con = duckdb.connect(":memory:")
+    ensure_tables(con)
+    con.execute(
+        "INSERT INTO fact_statements VALUES ('ATW', '2023', 'total_revenue', 999.0)"
+    )
+    con.execute(
+        "INSERT INTO fact_dividends VALUES ('ATW', '2023-01-01', '2023-02-01', "
+        "'Regular Cash', 5.0)"
+    )
+
+    statements = pd.DataFrame(
+        [{"symbol": "IAM", "fiscal_period": "2023", "metric": "total_revenue",
+          "value": 1200.0}]
+    )
+    dividends = pd.DataFrame(
+        [{"symbol": "IAM", "dividend_ex_date": pd.Timestamp("2023-01-01"),
+          "dividend_payment_date": pd.Timestamp("2023-02-01"),
+          "dividend_type": "Regular Cash", "dividend_amount": 12.0}]
+    )
+
+    wrote = upsert_financials_data(con, "IAM", statements, dividends)
+    assert wrote is True
+
+    atw_statements = con.execute(
+        f"SELECT COUNT(*) FROM {FACT_STATEMENTS} WHERE symbol = 'ATW'"
+    ).fetchone()[0]
+    atw_dividends = con.execute(
+        f"SELECT COUNT(*) FROM {FACT_DIVIDENDS} WHERE symbol = 'ATW'"
+    ).fetchone()[0]
+    iam_statements = con.execute(
+        f"SELECT COUNT(*) FROM {FACT_STATEMENTS} WHERE symbol = 'IAM'"
+    ).fetchone()[0]
+
+    assert atw_statements == 1
+    assert atw_dividends == 1
+    assert iam_statements == 1
     con.close()
 
 
