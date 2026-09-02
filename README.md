@@ -249,6 +249,17 @@ in `xvfb-run -a` via the image's `ENTRYPOINT`. `dagster-webserver` only serves t
 trigger runs by hand; `dagster-daemon` is what actually evaluates the three schedules and launches
 runs — both need to be up for scheduled runs to happen.
 
+`tvdatafeed` (a `scrape_ohlcv.py` dependency, not on PyPI) is pinned in `pyproject.toml` as a git
+dependency, so `uv sync --no-dev` in the `Dockerfile` has to clone that commit from GitHub during
+the build. On networks that interfere with git's protocol v2 ref negotiation (a follow-up POST
+after the initial GET; some routers/firewalls block or mangle only that step, leaving plain GETs
+untouched), that clone fails with `fatal: could not read Username for 'https://github.com':
+terminal prompts disabled` even though the repo is public — git ends up trying to prompt for
+credentials it doesn't need and never gets. The `Dockerfile` works around this with `git config
+--global protocol.version 1` right before `uv sync --no-dev`, which forces the older, single-GET
+protocol. If `uv sync` hits the same error run directly on the host, the same fix applies there:
+`git config --global protocol.version 1`.
+
 Chrome runs **headful**, under Xvfb's virtual display, not with `--headless` — headless Chrome
 fingerprints far more easily against anti-bot challenges, and `scrape_leboursier.py` already
 fights a Cloudflare JS challenge on medias24.com (see its section under "Usage" below). Xvfb +

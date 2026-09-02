@@ -209,9 +209,21 @@ doesn't). Both build from the root `Dockerfile` (`python:3.12-slim` + `uv sync -
 Chrome stable + Xvfb), both depend on `buckets-init` finishing successfully, and both run their
 command wrapped in `xvfb-run -a` via the Dockerfile's `ENTRYPOINT` — Chrome runs headful under a
 virtual display, not with `--headless`, since headless Chrome fingerprints far more easily against
-Cloudflare (see `scrape_leboursier.py`'s note above). Both containers get `BUCKETS_ENDPOINT`
-overridden to `http://buckets:9000` in `docker-compose.yml` (`.env`'s `http://localhost:9000` only
-resolves for scripts run on the host) and share `DAGSTER_HOME=/opt/dagster/dagster_home`,
+Cloudflare (see `scrape_leboursier.py`'s note above).
+
+`tvdatafeed` (a `scrape_ohlcv.py` dependency) isn't on PyPI, so it's pinned in `pyproject.toml` as
+a git dependency; `uv sync --no-dev` in the `Dockerfile` has to clone that commit from GitHub
+during the image build. On networks that break git's protocol v2 ref negotiation (which needs a
+follow-up POST after the initial GET — some routers/firewalls interfere with this while leaving
+plain GETs alone), that clone fails with `fatal: could not read Username for
+'https://github.com': terminal prompts disabled` even though the repo is public. The `Dockerfile`
+works around this with `git config --global protocol.version 1` right before `uv sync --no-dev`,
+forcing the older, single-GET protocol; if you hit the same error running `uv sync` on the host
+directly, the same fix applies there: `git config --global protocol.version 1`.
+
+Both containers get `BUCKETS_ENDPOINT` overridden to `http://buckets:9000` in
+`docker-compose.yml` (`.env`'s `http://localhost:9000` only resolves for scripts run on the host)
+and share `DAGSTER_HOME=/opt/dagster/dagster_home`,
 bind-mounted to `./data/dagster_home` so schedule state and run history survive restarts, same as
 `./data/warehouse` is bind-mounted in so `pull_warehouse()`'s local-file cache behaves the same
 inside the container as on the host.

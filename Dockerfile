@@ -13,7 +13,7 @@ WORKDIR /app
 
 COPY . .
 
-RUN uv sync --no-dev
+RUN git config --global protocol.version 1 && uv sync --no-dev
 
 ENV PATH="/app/.venv/bin:$PATH"
 
