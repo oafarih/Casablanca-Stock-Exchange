@@ -5,6 +5,7 @@ from moto import mock_aws
 
 import src.extract.extract_financials as extract_financials_module
 import src.extract.extract_reports as extract_reports_module
+import src.orchestration.schedule_utils as schedule_utils_module
 import src.scrape.scrape_boursenews as scrape_boursenews_module
 import src.scrape.scrape_holidays as scrape_holidays_module
 import src.scrape.scrape_leboursier as scrape_leboursier_module
@@ -18,6 +19,7 @@ from src.constants import BUCKET_EXTRACTED, BUCKET_READY, BUCKET_SCRAPED
 
 ROOT_PATH_MODULES = (
     warehouse_module,
+    schedule_utils_module,
     scrape_boursenews_module,
     scrape_holidays_module,
     scrape_leboursier_module,

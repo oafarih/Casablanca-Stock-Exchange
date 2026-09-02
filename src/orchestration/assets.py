@@ -4,7 +4,9 @@ from src.extract.extract_financials import main as extract_financials_main
 from src.extract.extract_reports import main as extract_reports_main
 from src.scrape.scrape_boursenews import main as scrape_boursenews_main
 from src.scrape.scrape_financials import main as scrape_financials_main
+from src.scrape.scrape_holidays import main as scrape_holidays_main
 from src.scrape.scrape_leboursier import main as scrape_leboursier_main
+from src.scrape.scrape_live_market import main as scrape_live_market_main
 from src.scrape.scrape_ohlcv import main as scrape_ohlcv_main
 from src.scrape.scrape_reports import main as scrape_reports_main
 from src.transform.process_fundamental import main as process_fundamental_main
@@ -34,6 +36,16 @@ def scrape_leboursier() -> None:
 @asset
 def scrape_financials() -> None:
     scrape_financials_main()
+
+
+@asset
+def scrape_holidays() -> None:
+    scrape_holidays_main()
+
+
+@asset
+def scrape_live_market() -> None:
+    scrape_live_market_main()
 
 
 @asset(deps=[scrape_reports])

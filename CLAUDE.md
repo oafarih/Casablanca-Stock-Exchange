@@ -53,8 +53,7 @@ python -m src.transform.process_fundamental # fundamentals + KPI ratios -> funda
 
 Each of the above can still be run directly on the host as shown. They're also orchestrated by
 Dagster (`src/orchestration/`) as containerized, scheduled jobs — see "Orchestration" below and
-README.md for the full setup — except `scrape_live_market.py` and `scrape_holidays.py`, which are
-standalone/manual-only for now, not wired into either schedule.
+README.md for the full setup.
 
 Full step-by-step usage, bucket layout, and the `.env` variables the buckets container needs
 (`BUCKETS_ROOT_USER`, `BUCKETS_ROOT_PASSWORD`, `BUCKETS_ENDPOINT`) are documented in `README.md` —
@@ -137,10 +136,29 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    real dependency graph (`extract_reports` on `scrape_reports`, `process_market` on
    `extract_reports`, `process_fundamental` on both `process_market` and `extract_financials`,
    `extract_financials` on `scrape_financials`) — not the flat execution order the schedules
-   happen to run in. `definitions.py` groups those into `daily_pipeline` (the 7 daily assets) and
-   `monthly_pipeline` (`scrape_financials` → `extract_financials`), each on a
-   `ScheduleDefinition` in `Africa/Casablanca` time (18:00 daily, midnight on the 1st monthly),
-   both `DefaultScheduleStatus.RUNNING`.
+   happen to run in. `definitions.py` groups those into three jobs, each on a `ScheduleDefinition`
+   in `Africa/Casablanca` time, all `DefaultScheduleStatus.RUNNING`:
+   - `daily_pipeline` (the 7 daily assets — `scrape_live_market` and `scrape_holidays` are
+     deliberately not among them), on `daily_schedule` at `0 18 * * *`.
+   - `monthly_pipeline` (`scrape_financials` → `extract_financials`, plus `scrape_holidays`,
+     which has no dependency on the other two but rides the same monthly cadence since the
+     exchange only ever publishes one calendar per year), on `monthly_schedule` at `0 0 1 * *`.
+   - `live_pipeline` (`scrape_live_market` alone), on `live_schedule` at `*/15 * * * *` — ticks
+     every 15 minutes all day, every day.
+   `daily_schedule` and `live_schedule` both pass `should_execute=` (a `ScheduleDefinition`
+   parameter, not a cron feature) pointing at `should_run_daily`/`should_run_live` in the new
+   `src/orchestration/schedule_utils.py`, since cron alone can't express "skip on the exchange's
+   holiday dates" (it also handles weekends, though a plain `1-5` day-of-week cron field could
+   have done that part alone — keeping both checks in one Python predicate avoids splitting the
+   "is this a trading day" logic between cron syntax and code). `is_trading_day(day,
+   holiday_dates)` is the shared predicate (weekday `< 5` and not in the holiday set);
+   `should_run_live` additionally requires `context.scheduled_execution_time` to fall within
+   `09:30`–`15:30`. Both read `context.scheduled_execution_time` (the tick's nominal time, not
+   wall-clock `datetime.now()`, so evaluation is deterministic) and call `get_holiday_dates()`,
+   which pulls `holidays.duckdb` (a no-op once cached locally, same as every other
+   `pull_warehouse()` call) and reads `fact_holidays` — an empty set, not an error, if that
+   warehouse doesn't exist yet (e.g. before `scrape_holidays.py` has ever run). `monthly_schedule`
+   has no `should_execute`; it always runs on its cron tick.
 
 `src/constants.py` is the single source of truth for domain data everything else depends on:
 bucket names, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), the current
@@ -186,7 +204,7 @@ more likely to surface as "why is my data empty" than as an explicit error — c
 ### Orchestration
 
 `docker compose up -d --build` also brings up `dagster-webserver` (UI on `localhost:3000`) and
-`dagster-daemon` (evaluates the two schedules and actually launches runs — the webserver alone
+`dagster-daemon` (evaluates the three schedules and actually launches runs — the webserver alone
 doesn't). Both build from the root `Dockerfile` (`python:3.12-slim` + `uv sync --no-dev` + Google
 Chrome stable + Xvfb), both depend on `buckets-init` finishing successfully, and both run their
 command wrapped in `xvfb-run -a` via the Dockerfile's `ENTRYPOINT` — Chrome runs headful under a

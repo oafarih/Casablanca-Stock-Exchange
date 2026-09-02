@@ -13,8 +13,8 @@ Python utilities to collect and normalize market data for **Bourse de Casablanca
 | **TradingView OHLCV** *(optional)* | Pulls daily bars for listed symbols and indices using [`tvdatafeed`](https://github.com/rongardF/tvdatafeed), driven by an `info.csv` manifest, into two more DuckDB warehouses (stocks, indices). |
 | **Financials data** | Captures each stock's TradingView financials (income statement, balance sheet, cash flow, dividends) via a Selenium/WebSocket capture, uploads the raw JSON, then extracts the fiscal-year history into a DuckDB warehouse. |
 | **News scraping** | Scrapes boursenews.ma and medias24.com "Le Boursier" market articles and stores them, deduplicated by URL, in a DuckDB warehouse per source. |
-| **Live market data** *(manual)* | Scrapes the exchange's own live-market pages (intraday quotes and today's transactions), filtered to symbols in `info.csv`, into a DuckDB warehouse — not yet on the Dagster schedule. |
-| **Market holidays** *(manual)* | Scrapes the exchange's current-year holiday calendar (fixed and lunar dates, confirmation status) into a DuckDB warehouse — not yet on the Dagster schedule. |
+| **Live market data** | Scrapes the exchange's own live-market pages (intraday quotes and today's transactions), filtered to symbols in `info.csv`, into a DuckDB warehouse — runs every 15 minutes during trading hours. |
+| **Market holidays** | Scrapes the exchange's current-year holiday calendar (fixed and lunar dates, confirmation status) into a DuckDB warehouse, driving which dates the daily/live schedules skip — runs monthly. |
 | **Market normalization** | Rebuilds a clean, split/bonus-share-adjusted OHLCV table (with market-cap and dominance metrics) from the extracted daily bulletins into a `market.duckdb` warehouse. |
 | **Fundamentals & KPIs** | Builds income statement/balance sheet/cash flow tables from TradingView financials, and derives fundamental- and market-based KPIs (margins, returns, leverage, valuation multiples, dividend yield/payout) into a `fundamental.duckdb` warehouse. |
 
@@ -35,8 +35,8 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   │   ├── scrape_ohlcv.py        # TradingView OHLCV history
 │   │   ├── scrape_boursenews.py   # boursenews.ma news articles
 │   │   ├── scrape_leboursier.py   # medias24.com "Le Boursier" news articles
-│   │   ├── scrape_live_market.py  # live quotes + today's transactions (manual, not scheduled)
-│   │   └── scrape_holidays.py     # market holiday calendar (manual, not scheduled)
+│   │   ├── scrape_live_market.py  # live quotes + today's transactions (live_schedule, every 15 min)
+│   │   └── scrape_holidays.py     # market holiday calendar (monthly_schedule)
 │   ├── extract/
 │   │   ├── extract_reports.py     # parses bulletin PDFs into DuckDB fact tables
 │   │   └── extract_financials.py  # parses TradingView financials JSON into DuckDB
@@ -186,17 +186,18 @@ to back up (`rsync`, Time Machine, etc.) independently of Docker.
 The pipeline scripts under "Usage" below can be run by hand, but `docker compose up -d --build`
 also brings up [Dagster](https://dagster.io) to run them on a schedule, in Docker so the same
 setup works on macOS, Windows, and eventually a cloud server. Dagster UI:
-**http://localhost:3000** — the Deployment tab shows both schedules as `RUNNING`, and you can
+**http://localhost:3000** — the Deployment tab shows all three schedules as `RUNNING`, and you can
 trigger any job manually from there.
 
 ### What's scheduled
 
-Two jobs, both in `Africa/Casablanca` time, defined in `src/orchestration/definitions.py`:
+Three jobs, all in `Africa/Casablanca` time, defined in `src/orchestration/definitions.py`:
 
-| Job | Schedule | Assets (execution order) |
-|---|---|---|
-| `daily_pipeline` | `0 18 * * *` — daily at 18:00 | `scrape_reports`, `scrape_ohlcv`, `scrape_boursenews`, `scrape_leboursier`, `extract_reports`, `process_market`, `process_fundamental` |
-| `monthly_pipeline` | `0 0 1 * *` — midnight on the 1st | `scrape_financials`, `extract_financials` |
+| Job | Schedule | Cron | Assets |
+|---|---|---|---|
+| `daily_pipeline` | `daily_schedule` | `0 18 * * *` — daily at 18:00, skipped on weekends/holidays | `scrape_reports`, `scrape_ohlcv`, `scrape_boursenews`, `scrape_leboursier`, `extract_reports`, `process_market`, `process_fundamental` |
+| `monthly_pipeline` | `monthly_schedule` | `0 0 1 * *` — midnight on the 1st | `scrape_financials`, `extract_financials`, `scrape_holidays` |
+| `live_pipeline` | `live_schedule` | `*/15 * * * *` — every 15 min, restricted to 09:30–15:30 on trading days | `scrape_live_market` |
 
 `src/orchestration/assets.py` has one `@asset` per script; each asset's body is just a call to
 that script's existing `main()` — no logic lives in the orchestration layer itself. The real
@@ -210,14 +211,42 @@ lineage view reflects how the data actually flows:
   market-based KPIs) and `extract_financials` (reads `financials.duckdb` for the fundamentals
   it reports on) — even though the latter only actually runs monthly. `scrape_ohlcv`,
   `scrape_boursenews`, and `scrape_leboursier` have no dependencies on each other or on anything
-  else, so Dagster runs them in parallel within `daily_pipeline`.
+  else, so Dagster runs them in parallel within `daily_pipeline`. `scrape_holidays` has no
+  dependency on `scrape_financials`/`extract_financials` either — it just rides the same monthly
+  cadence, since the exchange only ever publishes one holiday calendar per year.
+
+### Skipping weekends and holidays
+
+`daily_schedule` and `live_schedule` can't rely on cron alone to skip the exchange's holiday
+dates — cron has no way to consult a database — so both pass `should_execute=` (a
+`ScheduleDefinition` parameter Dagster evaluates on every tick, separate from the cron trigger
+itself) pointing at `should_run_daily`/`should_run_live` in `src/orchestration/schedule_utils.py`.
+Both build on one shared predicate:
+
+- `is_trading_day(day, holiday_dates)` — `True` if `day` is a weekday (Mon–Fri) and not in
+  `holiday_dates`.
+- `get_holiday_dates(client)` — pulls `holidays/holidays.duckdb` (a no-op if already cached
+  locally, same as every other `pull_warehouse()` call in this project) and reads every date out
+  of `fact_holidays`; returns an empty set, not an error, if that warehouse doesn't exist yet
+  (e.g. before `scrape_holidays.py` has ever run).
+
+`should_run_daily` checks `is_trading_day` against the tick's date; `should_run_live` does the
+same plus requires the tick's time to fall within `09:30`–`15:30`. Both read
+`context.scheduled_execution_time` — the schedule's nominal tick time, not wall-clock
+`datetime.now()` — so evaluation is deterministic regardless of when the daemon actually gets
+around to it. `monthly_schedule` has no `should_execute`; it always runs on its cron tick.
+
+Since `live_schedule`'s cron ticks every 15 minutes all day, every day, most of those ticks get
+skipped by `should_execute` outside the 09:30–15:30 trading-day window — that's expected, not a
+sign anything's wrong; check the Dagster UI's tick history for a run of "skipped" ticks with a
+`should_execute function ... returned false` message rather than treating them as failures.
 
 ### Containers
 
 Both `dagster-webserver` and `dagster-daemon` build from the root `Dockerfile`
 (`python:3.12-slim`, `uv sync --no-dev`, Google Chrome stable, Xvfb) and run their command wrapped
 in `xvfb-run -a` via the image's `ENTRYPOINT`. `dagster-webserver` only serves the UI and lets you
-trigger runs by hand; `dagster-daemon` is what actually evaluates the two schedules and launches
+trigger runs by hand; `dagster-daemon` is what actually evaluates the three schedules and launches
 runs — both need to be up for scheduled runs to happen.
 
 Chrome runs **headful**, under Xvfb's virtual display, not with `--headless` — headless Chrome
@@ -512,7 +541,7 @@ component breakdowns), `fact_balance_sheet` (+ `_total_assets`/`_total_liabiliti
 `_cash_financing`), and `fact_kpis`. Like `market.duckdb`, this is a full overwrite each run,
 not an append. Run this daily, after `process_market.py`.
 
-### 10. Live market data (`src/scrape/scrape_live_market.py`) — manual, not scheduled
+### 10. Live market data (`src/scrape/scrape_live_market.py`)
 
 ```bash
 python -m src.scrape.scrape_live_market
@@ -540,10 +569,10 @@ a client-side pager slicing data that's already all been fetched in one request.
 4. Both tables live in `live/live_market.duckdb` in `cse-scraped`, uploaded back only if either
    fetch produced rows.
 
-Not currently wired into `src/orchestration/` — run it by hand, or add a schedule following the
-same `@asset` pattern as the other scrapers if you want it automated.
+Also runnable by hand, but on `live_schedule` (every 15 minutes, 09:30–15:30 on trading days) via
+the `scrape_live_market` asset — see "Orchestration" above.
 
-### 11. Market holidays (`src/scrape/scrape_holidays.py`) — manual, not scheduled
+### 11. Market holidays (`src/scrape/scrape_holidays.py`)
 
 ```bash
 python -m src.scrape.scrape_holidays
@@ -561,8 +590,11 @@ page's `drupalSettings` script tag (same technique as `scrape_live_market.py` �
    preserving any prior years' rows already collected by earlier runs.
 3. Writes to `holidays/holidays.duckdb` in `cse-scraped`, uploaded back only if rows were parsed.
 
-Not currently wired into `src/orchestration/` — run it by hand, or add a schedule following the
-same `@asset` pattern as the other scrapers if you want it automated.
+Also runnable by hand, but on `monthly_schedule` via the `scrape_holidays` asset — see
+"Orchestration" above. Also worth noting: `daily_schedule` and `live_schedule` both depend on
+this warehouse (via `should_run_daily`/`should_run_live` in `schedule_utils.py`) to know which
+dates to skip, so a fresh install with no `fact_holidays` rows yet just means those two schedules
+never skip a day until this script has run once.
 
 ---
 
