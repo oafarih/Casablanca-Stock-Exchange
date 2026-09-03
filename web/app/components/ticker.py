@@ -8,16 +8,16 @@ from app.data import FACT_INDEX
 
 def _sparkline(history: list[float], color: str) -> rx.Component:
     fig = go.Figure(
-        go.Scatter(y=history, mode="lines", line=dict(color=color, width=1.5))
+        go.Scatter(y=history, mode="lines", line={"color": color, "width": 1.5})
     )
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(t=2, l=2, r=2, b=2),
+        margin={"t": 2, "l": 2, "r": 2, "b": 2},
         height=28,
         width=64,
-        xaxis=dict(visible=False),
-        yaxis=dict(visible=False),
+        xaxis={"visible": False},
+        yaxis={"visible": False},
         showlegend=False,
     )
     return rx.plotly(data=fig, config={"staticPlot": True})

@@ -103,7 +103,7 @@ def sector_returns_heatmap(
         d["return"] = (d["close"] / open_group) - 1
         label = timestamp.upper()
     else:
-        raise ValueError("timestamp must be int or one of {'MTD', 'YTD'}")
+        raise TypeError("timestamp must be int or one of {'MTD', 'YTD'}")
 
     if weighting == "equal":
         sector_ret = d.groupby(["sector_abbreviation", "date"], as_index=False)["return"].mean()

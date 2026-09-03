@@ -12,13 +12,13 @@ def _daily_and_average(dates, daily, moving_average, title: str, y_title: str, m
     fig.add_trace(
         go.Scatter(
             x=dates, y=daily, mode="markers", name="Daily",
-            marker=dict(size=4, color=styles.RUST, opacity=0.6),
+            marker={"size": 4, "color": styles.RUST, "opacity": 0.6},
         )
     )
     fig.add_trace(
         go.Scatter(
             x=dates, y=moving_average, mode="lines", name=ma_label,
-            line=dict(color=styles.BRASS, width=2),
+            line={"color": styles.BRASS, "width": 2},
         )
     )
     fig.update_layout(title=title, yaxis_title=y_title, showlegend=True)
@@ -34,8 +34,8 @@ def index_candlestick_chart(df_index: pd.DataFrame, symbol: str = "MASI") -> rx.
             high=data["high"],
             low=data["low"],
             close=data["close"],
-            increasing=dict(line=dict(color=styles.JADE)),
-            decreasing=dict(line=dict(color=styles.RUST)),
+            increasing={"line": {"color": styles.JADE}},
+            decreasing={"line": {"color": styles.RUST}},
             name=symbol,
         )
     )
@@ -102,7 +102,7 @@ def market_concentration_chart(df: pd.DataFrame, top_n: int = 5) -> rx.Component
     fig = go.Figure(
         go.Scatter(
             x=data["week"], y=data["share_pct"], mode="lines+markers",
-            line=dict(color=styles.BRASS, width=2), marker=dict(size=5),
+            line={"color": styles.BRASS, "width": 2}, marker={"size": 5},
             name=f"Top {top_n} by market cap",
         )
     )
@@ -119,7 +119,7 @@ def _sector_heatmap(pivot: pd.DataFrame, title: str, colorscale, zmid=None) -> g
             z=pivot.T.values,
             colorscale=colorscale,
             zmid=zmid,
-            colorbar=dict(tickfont=dict(color=styles.IVORY_MUTED)),
+            colorbar={"tickfont": {"color": styles.IVORY_MUTED}},
         )
     )
     fig.update_layout(title=title)

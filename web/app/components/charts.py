@@ -10,18 +10,18 @@ def session_gauge() -> rx.Component:
         go.Indicator(
             mode="gauge+number",
             value=63,
-            number=dict(suffix="%", font=dict(color=styles.IVORY)),
-            title=dict(text="Session Progress", font=dict(color=styles.IVORY_MUTED, size=14)),
-            gauge=dict(
-                axis=dict(range=[0, 100], tickcolor=styles.IVORY_MUTED, tickfont=dict(color=styles.IVORY_MUTED)),
-                bar=dict(color=styles.BRASS, thickness=0.5),
-                bgcolor=styles.PANEL,
-                borderwidth=1,
-                bordercolor=styles.HAIRLINE,
-                steps=[
-                    dict(range=[0, 100], color=styles.PANEL),
+            number={"suffix": "%", "font": {"color": styles.IVORY}},
+            title={"text": "Session Progress", "font": {"color": styles.IVORY_MUTED, "size": 14}},
+            gauge={
+                "axis": {"range": [0, 100], "tickcolor": styles.IVORY_MUTED, "tickfont": {"color": styles.IVORY_MUTED}},
+                "bar": {"color": styles.BRASS, "thickness": 0.5},
+                "bgcolor": styles.PANEL,
+                "borderwidth": 1,
+                "bordercolor": styles.HAIRLINE,
+                "steps": [
+                    {"range": [0, 100], "color": styles.PANEL},
                 ],
-            ),
+            },
         )
     )
     themed(fig, height=220)

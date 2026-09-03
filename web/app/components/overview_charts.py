@@ -14,12 +14,12 @@ def dominance_treemap_chart(df: pd.DataFrame) -> rx.Component:
             labels=data["symbol"],
             parents=[""] * len(data),
             values=data["market_capitalization"],
-            marker=dict(
-                colors=data["pct_change"] * 100,
-                colorscale=DIVERGING_SCALE,
-                cmid=0,
-                line=dict(color=styles.INK, width=2),
-            ),
+            marker={
+                "colors": data["pct_change"] * 100,
+                "colorscale": DIVERGING_SCALE,
+                "cmid": 0,
+                "line": {"color": styles.INK, "width": 2},
+            },
             text=data["asset"],
             textinfo="label+text",
             texttemplate="<b>%{label}</b>",

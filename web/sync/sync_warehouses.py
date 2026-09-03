@@ -10,14 +10,14 @@ REPO_ROOT = APP_DIR.parent
 
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.constants import (  # noqa: E402
+from src.constants import (
     BUCKET_EXTRACTED,
     BUCKET_READY,
     BUCKET_SCRAPED,
     ISIN_CHANGE,
     NAME_CHANGE,
 )
-from src.storage.client import get_client, object_exists  # noqa: E402
+from src.storage.client import get_client, object_exists
 
 APP_DATA_DIR = APP_DIR / "data"
 
