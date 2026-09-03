@@ -75,7 +75,11 @@ class ProcessMarket:
 
         self.df_prices = self.df_prices.merge(
             self.df_info[["asset", "symbol", "sector"]], on="asset", how="left"
-        ).dropna(subset=["close"])
+        ).sort_values(["asset", "date"])
+        self.df_prices["close"] = self.df_prices.groupby("asset")["close"].ffill()
+        for col in ("open", "high", "low"):
+            self.df_prices[col] = self.df_prices[col].fillna(self.df_prices["close"])
+        self.df_prices = self.df_prices.dropna(subset=["close"])
 
         self.df_transactions = self.df_transactions.merge(
             self.df_info[["asset", "symbol", "sector", "sector_abbreviation"]],

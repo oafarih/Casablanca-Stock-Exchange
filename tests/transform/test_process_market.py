@@ -324,6 +324,65 @@ def test_get_market_drops_par_value_and_number_of_shares_columns(process_market)
     assert "number_of_shares" not in df.columns
 
 
+def test_merge_info_forward_fills_close_for_suspended_trading(process_market):
+    suspended_row = {
+        "asset": "AFRIQUIA GAZ",
+        "sector_abbreviation": "PEG",
+        "date": "2025-01-16",
+        "par_value": 100,
+        "number_of_shares": 2_000_000,
+        "open": None,
+        "high": None,
+        "low": None,
+        "close": None,
+        "best_bid": 507,
+        "best_offer": 509,
+    }
+    process_market.df_prices = pd.concat(
+        [process_market.df_prices, pd.DataFrame([suspended_row])], ignore_index=True
+    )
+
+    process_market._merge_info()
+
+    row = process_market.df_prices.loc[
+        (process_market.df_prices["asset"] == "AFRIQUIA GAZ")
+        & (process_market.df_prices["date"] == pd.to_datetime("2025-01-16"))
+    ].iloc[0]
+    assert row["close"] == 508.0
+    assert row["open"] == 508.0
+    assert row["high"] == 508.0
+    assert row["low"] == 508.0
+
+
+def test_get_market_keeps_suspended_asset_with_forward_filled_market_cap(
+        process_market,
+    ):
+    suspended_row = {
+        "asset": "AFRIQUIA GAZ",
+        "sector_abbreviation": "PEG",
+        "date": "2025-01-16",
+        "par_value": 100,
+        "number_of_shares": 2_000_000,
+        "open": None,
+        "high": None,
+        "low": None,
+        "close": None,
+        "best_bid": 507,
+        "best_offer": 509,
+    }
+    process_market.df_prices = pd.concat(
+        [process_market.df_prices, pd.DataFrame([suspended_row])], ignore_index=True
+    )
+
+    df = process_market.get_market()
+
+    row = df.loc[
+        (df["asset"] == "AFRIQUIA GAZ") & (df["date"] == pd.to_datetime("2025-01-16"))
+    ].iloc[0]
+    assert row["close"] == 508.0
+    assert row["market_capitalization"] == 2_000_000 * 508.0
+
+
 def test_process_bonus_share_events_detects_and_backdates(process_market):
     process_market._merge_info()
     df = process_market._merge_prices_and_transactions()
