@@ -1,5 +1,5 @@
 import io
-from datetime import UTC, datetime
+from datetime import datetime
 
 import duckdb
 import pandas as pd
@@ -7,6 +7,7 @@ import pytest
 import responses
 
 from src.scrape.scrape_live_market import (
+    CASABLANCA_TZ,
     FACT_LIVE_ACTIONS,
     FACT_LIVE_TRANSACTIONS,
     LIVE_MARKET_KEY,
@@ -23,7 +24,7 @@ from src.scrape.scrape_live_market import (
     upsert_transactions,
 )
 
-SCRAPED_AT = datetime(2026, 9, 2, 10, 56, tzinfo=UTC)
+SCRAPED_AT = datetime(2026, 9, 2, 10, 56, tzinfo=CASABLANCA_TZ)
 
 
 def _put_info_csv(s3_client, symbols) -> None:
@@ -77,7 +78,7 @@ def test_insert_actions_appends_across_calls(fixtures_dir):
     html = (fixtures_dir / "live_market_actions.html").read_text(encoding="utf-8")
 
     first = parse_live_market(html, SCRAPED_AT)
-    second = parse_live_market(html, datetime(2026, 9, 2, 11, 0, tzinfo=UTC))
+    second = parse_live_market(html, datetime(2026, 9, 2, 11, 0, tzinfo=CASABLANCA_TZ))
 
     inserted_first = insert_actions(con, first)
     inserted_second = insert_actions(con, second)

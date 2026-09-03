@@ -1,7 +1,8 @@
 import json
 import logging
 import re
-from datetime import UTC, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import duckdb
 import pandas as pd
@@ -16,6 +17,7 @@ from src.storage.warehouse import pull_warehouse, push_warehouse
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+CASABLANCA_TZ = ZoneInfo("Africa/Casablanca")
 WAREHOUSE_NAME = "live_market"
 LIVE_MARKET_KEY = "live/live_market.duckdb"
 FACT_LIVE_ACTIONS = "fact_live_actions"
@@ -233,7 +235,7 @@ def run(client) -> None:
 
     symbols = known_stock_symbols(load_info_csv(client))
     session = requests.Session()
-    scraped_at = datetime.now(UTC)
+    scraped_at = datetime.now(CASABLANCA_TZ)
 
     actions_df = filter_to_symbols(
         parse_live_market(fetch_live_market_html(session), scraped_at), symbols

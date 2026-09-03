@@ -84,8 +84,10 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    `live_market.duckdb` (`live/live_market.duckdb` under `cse-scraped`), filtering both tables to
    symbols present in `cse-ready/info.csv` (`type == "stock"`, via `scrape_ohlcv.py`'s
    `load_info_csv()`). Its two tables don't share a storage model: `fact_live_actions` is a pure
-   time-series append (`scraped_at` per run, no dedup — each run is a new intraday snapshot),
-   while `fact_live_transactions` deletes and re-inserts each day's rows on every run (like
+   time-series append (`scraped_at` per run, captured in `Africa/Casablanca` local time rather
+   than UTC so it lines up with the exchange's own trading-hours clock — no dedup — each run is a
+   new intraday snapshot), while `fact_live_transactions` deletes and re-inserts each day's rows
+   on every run (like
    `scrape_ohlcv.py`'s `upsert_symbol_data`) rather than deduping per-trade, since individual
    trades carry no unique ID and genuinely identical fills (same symbol/price/quantity/timestamp)
    are common enough in the raw data that a composite key would silently drop real trades.
