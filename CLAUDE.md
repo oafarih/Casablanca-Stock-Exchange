@@ -25,6 +25,10 @@ parameter list at `def`'s indent + 8, the closing `) -> ReturnType:` at `def`'s 
 signature back to single-indent. `ruff check` (the linter, not the formatter) doesn't flag this
 either way, since indentation rules (`E1xx`) aren't in this project's enabled rule set.
 
+This codebase also has no comments or docstrings: don't add explanatory `#` comments anywhere —
+the only comments that belong in this codebase are linter directives such as `# noqa: E402` —
+and don't add docstrings, module-level or on any function/method, however short.
+
 `tests/` mirrors `src/` (`tests/storage/`, `tests/extract/`, `tests/scrape/`, `tests/transform/`,
 plus `tests/test_constants.py`). Storage/scrape/extract tests mock S3 with `moto` (`mock_aws`,
 autouse fixtures in `tests/conftest.py`) and HTTP with `responses` — never a real endpoint or
