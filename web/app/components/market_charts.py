@@ -159,6 +159,6 @@ def sector_volume_rotation_chart(df: pd.DataFrame, last_n_dates: int = 30) -> rx
 def sector_returns_heatmap_chart(
         df: pd.DataFrame, weighting: str = "equal", timestamp: int | str = 1, last_n_dates: int = 30
     ) -> rx.Component:
-    pivot, label = market.sector_returns_heatmap(df, weighting, timestamp, last_n_dates)
+    pivot, _label = market.sector_returns_heatmap(df, weighting, timestamp, last_n_dates)
     fig = _sector_heatmap(pivot, DIVERGING_SCALE, zmid=0)
     return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
