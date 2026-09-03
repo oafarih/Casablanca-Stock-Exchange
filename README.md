@@ -49,6 +49,13 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   └── orchestration/
 │       ├── assets.py       # one Dagster @asset per script, each calling that script's main()
 │       └── definitions.py  # daily_pipeline / monthly_pipeline jobs + schedules
+├── web/                # Reflex dashboard app, separate from src/ — see "Web dashboard" below
+│   ├── app/               # Reflex app package (pages, analytics, components, styles)
+│   ├── sync/
+│   │   └── sync_warehouses.py  # pulls warehouse snapshots from object storage into web/data/
+│   ├── assets/             # static assets (favicon, app.css)
+│   ├── rxconfig.py         # Reflex app config
+│   └── requirements.txt    # its own dependencies — separate venv from the root project's
 ├── tests/              # mirrors src/, mocked S3/HTTP — see CLAUDE.md's "Setup & commands"
 ├── .github/workflows/  # CI: lint + tests on push/PR to main
 ├── .env                # local secrets/config, gitignored — see .env.example
@@ -609,6 +616,68 @@ Also runnable by hand, but on `monthly_schedule` via the `scrape_holidays` asset
 this warehouse (via `should_run_daily`/`should_run_live` in `schedule_utils.py`) to know which
 dates to skip, so a fresh install with no `fact_holidays` rows yet just means those two schedules
 never skip a day until this script has run once.
+
+---
+
+## Web dashboard
+
+`web/` is a small [Reflex](https://reflex.dev) (Python full-stack, compiles to React) dashboard
+that visualizes the warehouses the pipeline above produces. It's a separate app from the root
+project — its own `requirements.txt` (`pandas`, `duckdb`, `plotly`, `reflex`) and its own virtual
+environment. Don't install its dependencies into the root `.venv`, and don't add them to the root
+`pyproject.toml`.
+
+```bash
+cd web
+uv venv && uv pip install -r requirements.txt   # or python -m venv .venv + pip install, same effect
+python -m sync.sync_warehouses                  # pulls the data it reads into web/data/, see below
+reflex run                                      # dev server at http://localhost:3000
+```
+
+### How it gets data
+
+The app never talks to object storage or a DuckDB warehouse live. `web/sync/sync_warehouses.py`
+downloads read-only snapshots into `web/data/` (gitignored, same as the root `data/`) as plain
+local files:
+
+| Sync mode | Files pulled |
+|---|---|
+| `python -m sync.sync_warehouses` (full) | `info.csv`, `market.duckdb`, `fundamental.duckdb`, `ohlcv.duckdb` from `cse-ready`; `financials.duckdb` from `cse-extracted`; `holidays.duckdb` from `cse-scraped/holidays/`; plus `name_changes.csv`/`isin_changes.csv`, written from `src/constants.py`'s `NAME_CHANGE`/`ISIN_CHANGE` rather than downloaded. |
+| `python -m sync.sync_warehouses --live-only` | Just `live_market.duckdb` from `cse-scraped/live/` — meant to run on the same every-15-minutes trading-hours cadence as `scrape_live_market.py`. |
+
+Each file downloads to a `.tmp` sibling and is renamed into place, so a sync killed mid-download
+never leaves a partial file behind. A bucket/key that doesn't exist yet is logged and skipped, not
+an error, since it'll just be picked up on a later sync. `web/app/data.py` then opens the local
+`.duckdb` files read-only and loads them into module-level pandas DataFrames (`FACT_MARKET`,
+`FACT_INDEX`, `INFO`) once, at process import — so a running `reflex run` process needs a restart
+(after a fresh sync) to pick up new data; there's no live query per page load.
+
+### App structure
+
+- `web/app/app.py` — the `rx.App` instance and page functions. Currently one page, `index()` at
+  `/`: MASI/market-cap/daily-volume stat cards plus the MASI candlestick, market-cap evolution,
+  and daily-volume charts.
+- `web/app/analytics/` — plain-pandas functions (no Reflex/Plotly import) that take a warehouse
+  DataFrame and return chart- or stat-ready data: `overview.py` (breadth, top movers, dominance,
+  market-cap/volume snapshots), `market.py` (volume/market-cap/breadth/turnover/concentration
+  time series, sector weight/rotation/returns pivots), `asset.py` (per-asset correlation), and
+  `indices.py` (broad-market-index snapshots and OHLC series). Kept free of any UI dependency so
+  they're independently testable and reusable from a notebook.
+- `web/app/components/` — the Reflex+Plotly layer: `chart_theme.py`'s `themed()` applies the
+  shared dark theme (ink background, brass/jade/rust accents) to every `go.Figure`;
+  `market_charts.py`, `asset_charts.py`, `overview_charts.py` build the actual chart components;
+  `stat_card.py`, `ticker.py`, `sector_pill.py` are smaller UI primitives.
+- `web/app/styles.py` — the color/font tokens (`INK`, `IVORY`, `BRASS`, `JADE`, `RUST`, etc.)
+  shared by both `components/chart_theme.py` and the page layout in `app.py`.
+
+Not every analytics/component module is wired into a page yet — `asset.py`, `indices.py`,
+`asset_charts.py`, `overview_charts.py`, `ticker.py`, and `sector_pill.py` exist but only
+`overview.py` and `market_charts.py` are currently used, from `app.py`'s single overview page.
+
+`rxconfig.py` enables Reflex's `SitemapPlugin`, `TailwindV4Plugin`, and `RadixThemesPlugin` (dark
+appearance, no background — the app supplies its own via `styles.py`). Reflex's own build output
+(`web/.web/`, `web/.states/`, `web/*.db`, `web/reflex.lock/`) is gitignored/dockerignored, the same
+pattern as the root project's `data/`/`logs/`.
 
 ---
 

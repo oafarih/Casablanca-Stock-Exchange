@@ -168,6 +168,19 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    `pull_warehouse()` call) and reads `fact_holidays` — an empty set, not an error, if that
    warehouse doesn't exist yet (e.g. before `scrape_holidays.py` has ever run). `monthly_schedule`
    has no `should_execute`; it always runs on its cron tick.
+6. **`web/`** — a separate [Reflex](https://reflex.dev) dashboard app that visualizes the
+   warehouses the `src/` pipeline produces. It is not part of the `src/` pipeline or Dagster
+   orchestration (no `@asset`, no schedule) and has its own `requirements.txt`/virtualenv,
+   entirely separate from the root project's `pyproject.toml`/`.venv` — never install its
+   dependencies into the root venv or vice versa. It never reads object storage or a warehouse
+   live: `web/sync/sync_warehouses.py` downloads read-only local snapshots into `web/data/`
+   (`info.csv`/`market.duckdb`/`fundamental.duckdb`/`ohlcv.duckdb` from `cse-ready`,
+   `financials.duckdb` from `cse-extracted`, `holidays.duckdb` from `cse-scraped/holidays/`, or
+   just `live_market.duckdb` from `cse-scraped/live/` with `--live-only`), and `web/app/data.py`
+   loads those local files into module-level pandas DataFrames once at import — so a running
+   `reflex run` process needs restarting after a fresh sync to see new data; there's no live query
+   per page load. See "Web dashboard" in README.md for the app's internal layout
+   (`app/analytics/` vs `app/components/`) and which pages are wired up so far.
 
 `src/constants.py` is the single source of truth for domain data everything else depends on:
 bucket names, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), the current
