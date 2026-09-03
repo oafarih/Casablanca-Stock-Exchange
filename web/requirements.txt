@@ -1,0 +1,4 @@
+pandas==3.0.1
+duckdb==1.5.5
+plotly==7.0.0
+reflex==0.9.10.post1

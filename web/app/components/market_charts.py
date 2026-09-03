@@ -1,0 +1,147 @@
+import pandas as pd
+import plotly.graph_objects as go
+import reflex as rx
+
+from app import styles
+from app.analytics import indices, market
+from app.components.chart_theme import BRASS_SCALE, DIVERGING_SCALE, JADE_SCALE, themed
+
+
+def _daily_and_average(dates, daily, moving_average, title: str, y_title: str, ma_label: str) -> go.Figure:
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=dates, y=daily, mode="markers", name="Daily",
+            marker=dict(size=4, color=styles.RUST, opacity=0.6),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=dates, y=moving_average, mode="lines", name=ma_label,
+            line=dict(color=styles.BRASS, width=2),
+        )
+    )
+    fig.update_layout(title=title, yaxis_title=y_title, showlegend=True)
+    return themed(fig, height=320)
+
+
+def index_candlestick_chart(df_index: pd.DataFrame, symbol: str = "MASI") -> rx.Component:
+    data = indices.index_ohlc(df_index, symbol)
+    fig = go.Figure(
+        go.Candlestick(
+            x=data["time"],
+            open=data["open"],
+            high=data["high"],
+            low=data["low"],
+            close=data["close"],
+            increasing=dict(line=dict(color=styles.JADE)),
+            decreasing=dict(line=dict(color=styles.RUST)),
+            name=symbol,
+        )
+    )
+    fig.update_layout(title=f"{symbol} — Daily Candlestick", yaxis_title="Index Level", xaxis_rangeslider_visible=False)
+    themed(fig, height=320)
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def market_daily_volume_chart(df: pd.DataFrame, window: int = 20) -> rx.Component:
+    data = market.market_daily_volume(df, window)
+    fig = _daily_and_average(
+        data["date"],
+        data["mad"] / 1e6,
+        data["moving_average"] / 1e6,
+        "Daily Volume",
+        "Volume (M MAD)",
+        f"{window}-Day Average",
+    )
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def market_cap_evolution_chart(df: pd.DataFrame, window: int = 20) -> rx.Component:
+    data = market.market_cap_evolution(df, window)
+    fig = _daily_and_average(
+        data["date"],
+        data["market_capitalization"] / 1e9,
+        data["moving_average"] / 1e9,
+        "Market Capitalization Evolution",
+        "Market Cap (B MAD)",
+        f"{window}-Day Average",
+    )
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def market_breadth_chart(df: pd.DataFrame, window: int = 20) -> rx.Component:
+    data = market.market_breadth(df, window)
+    fig = _daily_and_average(
+        data["date"], data["pct_increasing"], data["moving_average"],
+        "Market Breadth", "Symbols Advancing (%)", f"{window}-Day Average",
+    )
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def market_assets_activity_chart(df: pd.DataFrame, threshold: float = 100_000, window: int = 20) -> rx.Component:
+    data = market.market_assets_activity(df, threshold, window)
+    fig = _daily_and_average(
+        data["date"], data["pct_active"], data["moving_average"],
+        "Active Symbols", "Active (%)", f"{window}-Day Average",
+    )
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def market_turnover_ratio_chart(df: pd.DataFrame, window: int = 20) -> rx.Component:
+    data = market.market_turnover_ratio(df, window)
+    fig = _daily_and_average(
+        data["date"], data["turnover_ratio"], data["moving_average"],
+        "Market Turnover Ratio", "Turnover Ratio (%)", f"{window}-Day Average",
+    )
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def market_concentration_chart(df: pd.DataFrame, top_n: int = 5) -> rx.Component:
+    data = market.market_concentration(df, top_n)
+    fig = go.Figure(
+        go.Scatter(
+            x=data["week"], y=data["share_pct"], mode="lines+markers",
+            line=dict(color=styles.BRASS, width=2), marker=dict(size=5),
+            name=f"Top {top_n} by market cap",
+        )
+    )
+    fig.update_layout(title=f"Turnover Concentration — Top {top_n} Symbols", yaxis_title="Share of Turnover (%)")
+    themed(fig, height=320)
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def _sector_heatmap(pivot: pd.DataFrame, title: str, colorscale, zmid=None) -> go.Figure:
+    fig = go.Figure(
+        go.Heatmap(
+            x=pivot.index,
+            y=pivot.columns,
+            z=pivot.T.values,
+            colorscale=colorscale,
+            zmid=zmid,
+            colorbar=dict(tickfont=dict(color=styles.IVORY_MUTED)),
+        )
+    )
+    fig.update_layout(title=title)
+    return themed(fig, height=420)
+
+
+def sector_weights_chart(df: pd.DataFrame, last_n_dates: int = 30) -> rx.Component:
+    pivot = market.sector_weights(df, last_n_dates)
+    fig = _sector_heatmap(pivot, "Sector Weights (% of Market Cap)", BRASS_SCALE)
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def sector_volume_rotation_chart(df: pd.DataFrame, last_n_dates: int = 30) -> rx.Component:
+    pivot = market.sector_volume_rotation(df, last_n_dates)
+    fig = _sector_heatmap(pivot, "Sector Share of Turnover (%)", JADE_SCALE)
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
+
+
+def sector_returns_heatmap_chart(
+        df: pd.DataFrame, weighting: str = "equal", timestamp: int | str = 1, last_n_dates: int = 30
+    ) -> rx.Component:
+    pivot, label = market.sector_returns_heatmap(df, weighting, timestamp, last_n_dates)
+    weight_label = "Equal Weighted" if weighting == "equal" else "Cap Weighted"
+    fig = _sector_heatmap(pivot, f"Sector {label} Returns — {weight_label} (%)", DIVERGING_SCALE, zmid=0)
+    return rx.box(rx.plotly(data=fig, width="100%"), width="100%")
