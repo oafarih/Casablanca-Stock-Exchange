@@ -1,4 +1,7 @@
 pandas==3.0.1
-duckdb==1.5.5
 plotly==7.0.0
 reflex==0.9.10.post1
+boto3==1.43.78
+python-dotenv==1.2.3
+duckdb==1.5.5
+moto==5.2.3
