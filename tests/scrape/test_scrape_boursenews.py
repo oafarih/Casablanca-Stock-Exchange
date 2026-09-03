@@ -14,7 +14,7 @@ from src.scrape.scrape_boursenews import (
 
 
 def test_parse_listing_page_extracts_rows(fixtures_dir):
-    html = (fixtures_dir / "boursenews_listing.html").read_text()
+    html = (fixtures_dir / "boursenews_listing.html").read_text(encoding="utf-8")
     rows = parse_listing_page(html)
     assert len(rows) == 2
     assert rows[0]["title_listing"] == "Afriquia Gaz publie ses résultats"
@@ -24,7 +24,7 @@ def test_parse_listing_page_extracts_rows(fixtures_dir):
 
 
 def test_parse_article_extracts_fields(fixtures_dir):
-    html = (fixtures_dir / "boursenews_article.html").read_text()
+    html = (fixtures_dir / "boursenews_article.html").read_text(encoding="utf-8")
     article = parse_article(
         html, "https://boursenews.ma/marches/afriquia-gaz-resultats-2025"
     )
@@ -90,8 +90,8 @@ def test_existing_urls_returns_normalized_set():
 def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
         s3_client, warehouse_path, fixtures_dir
     ):
-    listing_html = (fixtures_dir / "boursenews_listing.html").read_text()
-    article_html = (fixtures_dir / "boursenews_article.html").read_text()
+    listing_html = (fixtures_dir / "boursenews_listing.html").read_text(encoding="utf-8")
+    article_html = (fixtures_dir / "boursenews_article.html").read_text(encoding="utf-8")
 
     responses.add(
         responses.GET,

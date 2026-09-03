@@ -23,7 +23,7 @@ from src.scrape.scrape_leboursier import (
 
 
 def test_parse_listing_page_extracts_hero_and_recent_posts(fixtures_dir):
-    html = (fixtures_dir / "leboursier_listing.html").read_text()
+    html = (fixtures_dir / "leboursier_listing.html").read_text(encoding="utf-8")
     rows = parse_listing_page(html)
     assert len(rows) == 2
     assert rows[0]["title_listing"] == "Attijariwafa Bank publie ses résultats"
@@ -57,7 +57,7 @@ def test_extract_slug_returns_none_for_url_without_path():
 
 
 def test_parse_article_extracts_fields_from_rest_payload(fixtures_dir):
-    data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
+    data = json.loads((fixtures_dir / "leboursier_post.json").read_text(encoding="utf-8"))
     article = parse_article(data)
     assert article["post_id"] == 123456
     assert article["category"] == "Le Boursier"
@@ -137,7 +137,7 @@ def test_parse_total_pages_defaults_to_one_for_empty_html():
 
 
 def test_fetch_listing_candidates_paginates_and_dedupes(monkeypatch, fixtures_dir):
-    html = (fixtures_dir / "leboursier_listing.html").read_text()
+    html = (fixtures_dir / "leboursier_listing.html").read_text(encoding="utf-8")
     monkeypatch.setattr(
         scrape_leboursier_module, "_load_listing_html", lambda page_num: html
     )
@@ -156,7 +156,7 @@ def test_fetch_listing_candidates_paginates_and_dedupes(monkeypatch, fixtures_di
 
 
 def test_fetch_listing_candidates_stops_at_max_new(monkeypatch, fixtures_dir):
-    html = (fixtures_dir / "leboursier_listing.html").read_text()
+    html = (fixtures_dir / "leboursier_listing.html").read_text(encoding="utf-8")
     calls = []
 
     def fake_load(page_num):
@@ -176,7 +176,7 @@ def test_fetch_listing_candidates_stops_at_max_new(monkeypatch, fixtures_dir):
 def test_fetch_listing_candidates_skips_pages_that_fail_to_load(
         monkeypatch, fixtures_dir
     ):
-    html = (fixtures_dir / "leboursier_listing.html").read_text()
+    html = (fixtures_dir / "leboursier_listing.html").read_text(encoding="utf-8")
     pages = {1: None, 2: html}
     monkeypatch.setattr(
         scrape_leboursier_module,
@@ -193,7 +193,7 @@ def test_fetch_listing_candidates_skips_pages_that_fail_to_load(
 
 @responses.activate
 def test_fetch_full_for_listings_uses_wp_rest_api(fixtures_dir):
-    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
+    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text(encoding="utf-8"))
     responses.add(
         responses.GET,
         "https://medias24.com/wp-json/wp/v2/posts",
@@ -267,7 +267,7 @@ def test_fetch_full_for_listings_records_error_on_http_failure():
 def test_fetch_full_for_listings_sleeps_between_articles_but_not_after_the_last(
         fixtures_dir, monkeypatch
     ):
-    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
+    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text(encoding="utf-8"))
     responses.add(
         responses.GET,
         "https://medias24.com/wp-json/wp/v2/posts",
@@ -295,7 +295,7 @@ def test_fetch_full_for_listings_sleeps_between_articles_but_not_after_the_last(
 def test_fetch_full_for_listings_sleeps_after_error_when_not_last(
         fixtures_dir, monkeypatch
     ):
-    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
+    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text(encoding="utf-8"))
     responses.add(
         responses.GET, "https://medias24.com/wp-json/wp/v2/posts", status=500
     )
@@ -330,8 +330,8 @@ def test_fetch_full_for_listings_sleeps_after_error_when_not_last(
 def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
         s3_client, warehouse_path, fixtures_dir, monkeypatch
     ):
-    listing_html = (fixtures_dir / "leboursier_listing.html").read_text()
-    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text())
+    listing_html = (fixtures_dir / "leboursier_listing.html").read_text(encoding="utf-8")
+    post_data = json.loads((fixtures_dir / "leboursier_post.json").read_text(encoding="utf-8"))
 
     monkeypatch.setattr(
         scrape_leboursier_module, "_load_listing_html", lambda page_num: listing_html
