@@ -107,7 +107,7 @@ def test_should_run_live_at_window_boundaries(s3_client, warehouse_path, monkeyp
         "src.orchestration.schedule_utils.get_client", lambda: s3_client
     )
     start = FakeContext(datetime(2026, 9, 7, 10, 0, tzinfo=CASABLANCA_TZ))
-    end = FakeContext(datetime(2026, 9, 7, 16, 0, tzinfo=CASABLANCA_TZ))
+    end = FakeContext(datetime(2026, 9, 7, 15, 45, tzinfo=CASABLANCA_TZ))
     assert should_run_live(start) is True
     assert should_run_live(end) is True
 
@@ -117,7 +117,7 @@ def test_should_run_live_outside_window(s3_client, warehouse_path, monkeypatch):
         "src.orchestration.schedule_utils.get_client", lambda: s3_client
     )
     before = FakeContext(datetime(2026, 9, 7, 9, 45, tzinfo=CASABLANCA_TZ))
-    after = FakeContext(datetime(2026, 9, 7, 16, 15, tzinfo=CASABLANCA_TZ))
+    after = FakeContext(datetime(2026, 9, 7, 16, 0, tzinfo=CASABLANCA_TZ))
     assert should_run_live(before) is False
     assert should_run_live(after) is False
 
