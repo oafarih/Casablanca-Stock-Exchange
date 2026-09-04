@@ -235,7 +235,7 @@ def run(client) -> None:
 
     symbols = known_stock_symbols(load_info_csv(client))
     session = requests.Session()
-    scraped_at = datetime.now(CASABLANCA_TZ)
+    scraped_at = datetime.now(CASABLANCA_TZ).replace(tzinfo=None)
 
     actions_df = filter_to_symbols(
         parse_live_market(fetch_live_market_html(session), scraped_at), symbols

@@ -203,9 +203,11 @@ def test_run_end_to_end_filters_by_info_csv_and_writes_both_tables(
     run(s3_client)
 
     con = duckdb.connect(str(warehouse_path / "live_market.duckdb"))
-    actions = con.execute(f"SELECT symbol FROM {FACT_LIVE_ACTIONS}").fetchall()
+    actions = con.execute(
+        f"SELECT symbol, scraped_at FROM {FACT_LIVE_ACTIONS}"
+    ).fetchall()
     transactions = con.execute(
-        f"SELECT symbol FROM {FACT_LIVE_TRANSACTIONS}"
+        f"SELECT symbol, scraped_at FROM {FACT_LIVE_TRANSACTIONS}"
     ).fetchall()
     con.close()
 
@@ -214,3 +216,8 @@ def test_run_end_to_end_filters_by_info_csv_and_writes_both_tables(
 
     head = s3_client.head_object(Bucket="cse-scraped", Key=LIVE_MARKET_KEY)
     assert head["ContentLength"] > 0
+
+    expected_scraped_at = datetime.now(CASABLANCA_TZ).replace(tzinfo=None)
+    for _, scraped_at in actions + transactions:
+        assert scraped_at.tzinfo is None
+        assert abs((expected_scraped_at - scraped_at).total_seconds()) < 60
