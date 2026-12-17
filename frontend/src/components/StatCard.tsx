@@ -1,5 +1,5 @@
 import type { Change } from '../api.ts'
-import { formatPct } from '../format.ts'
+import { PctChange } from './PctChange.tsx'
 
 type Props = {
   label: string
@@ -16,27 +16,23 @@ export function StatCard({ label, change, formatValue }: Props) {
       ) : (
         <>
           <p className="stat-value">{formatValue(change.value)}</p>
-          <Delta change={change} />
+          <Delta change={change} formatValue={formatValue} />
         </>
       )}
     </section>
   )
 }
 
-function Delta({ change }: { change: Change }) {
-  if (change.pct_change === null || change.previous === null) {
+function Delta({ change, formatValue }: { change: Change; formatValue: (value: number) => string }) {
+  if (change.previous === null) {
     return <p className="stat-delta muted">No previous day</p>
   }
-  const direction = change.pct_change > 0 ? 'up' : change.pct_change < 0 ? 'down' : 'flat'
-  const arrow = direction === 'up' ? '▲' : direction === 'down' ? '▼' : '■'
-  const word = direction === 'up' ? 'Up' : direction === 'down' ? 'Down' : 'Unchanged'
+  if (change.pct_change === null) {
+    return <p className="stat-delta muted">Previous trading day: {formatValue(change.previous)}</p>
+  }
   return (
     <p className="stat-delta">
-      <span className={`delta-${direction}`}>
-        <span aria-hidden="true">{arrow}</span> <span className="visually-hidden">{word}</span>
-        {formatPct(change.pct_change)}
-      </span>{' '}
-      <span className="muted">vs. previous trading day</span>
+      <PctChange value={change.pct_change} /> <span className="muted">vs. previous trading day</span>
     </p>
   )
 }

@@ -28,8 +28,8 @@ pipeline script to Postgres; step 5 moved raw PDFs from object storage to `data/
 Dagster with `backend/app/worker.py`, deleting the object storage (Silo buckets, boto3), Dagster
 and the one-time import; step 6 added the FastAPI read API (`backend/app/api/`,
 `backend/app/services/`) and the React frontend (`frontend/`) with its first page, the market
-overview. Next: more pages one at a time (asset detail, indices, news), each with its API routes,
-then the fundamentals pipeline with its labeling page. At the very end, remove every one-time script and all old code
+overview, then the asset list and asset detail pages. Next: more pages one at a time (indices,
+news), each with its API routes, then the fundamentals pipeline with its labeling page. At the very end, remove every one-time script and all old code
 (including `web/`) from the repo.
 
 Scripts touch the database only through `backend/app/db/ops.py`'s helpers (`read_frame`,
@@ -146,12 +146,20 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    Routes stay thin: queries and calculations go in `services/<area>.py` as plain functions taking
    an `Engine`, aggregating in SQL where possible. Tests: `tests/services/` call the service
    functions against `pg_engine`; `tests/api/` use `fastapi.testclient.TestClient` (needs the
-   `httpx2` dev dependency) with `app.dependency_overrides[get_db_engine] = lambda: pg_engine`.
-   Current routes: `/api/health`, `/api/market/overview`, `/api/market/daily`.
+   `httpx2` dev dependency) through the `client` fixture in `tests/api/conftest.py`, which sets
+   `app.dependency_overrides[get_db_engine] = lambda: pg_engine`.
+   Current routes: `/api/health`, `/api/market/overview`, `/api/market/daily`, `/api/assets`,
+   `/api/assets/{symbol}` and its `/daily`, `/trades` and `/volume-profile`. Assets are keyed by
+   `market_daily.symbol` (rows without one are left out); `market_orders` has no symbol, so trades
+   are matched through the asset names `market_daily` has for that symbol. Percent fields
+   (`pct_change`, `market_weight`) are returned as percentages, not fractions.
 6. **`frontend/`** — React 19 + TypeScript + Vite 8, charts with Recharts, linted by oxlint,
    tested by vitest. It only talks to `/api/...` (nginx proxy in Docker, Vite proxy to
-   `API_URL`/`localhost:8000` in dev). `src/api.ts` holds typed fetchers, `src/useApi.ts` a small
-   fetch hook, `src/pages/` one component per page, `src/components/` shared pieces
+   `API_URL`/`localhost:8000` in dev). Routing is `react-router` (`BrowserRouter` in `App.tsx`;
+   nginx falls back to `index.html`). `src/api.ts` holds typed fetchers, `src/useApi.ts` a small
+   fetch hook (it keeps the last data while a new request loads; pages that change their subject,
+   like the asset page, remount with a `key` instead), `src/pages/` one component per page,
+   `src/components/` shared pieces
    (`TimeSeriesChart` has the legend, tooltip and "Show table" view), and pure helpers in
    `src/series.ts`/`src/format.ts` with `*.test.ts` beside them. Range and moving-average filters
    are computed client-side from `/api/market/daily`. Chart colors live in `src/theme.ts`; the

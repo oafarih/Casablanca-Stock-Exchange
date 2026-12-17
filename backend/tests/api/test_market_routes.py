@@ -4,17 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import insert
 
-from app.api.deps import get_db_engine
 from app.api.main import app
 from app.db.models import BulletinIndex, MarketDaily
-
-
-@pytest.fixture
-def client(pg_engine):
-    app.dependency_overrides[get_db_engine] = lambda: pg_engine
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
 
 
 def _seed(engine) -> None:

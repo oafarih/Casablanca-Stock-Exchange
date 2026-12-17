@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MarketDay } from './api.ts'
-import { buildSeries, movingAverage, rangeStart } from './series.ts'
+import { buildSeries, movingAverage, rangeStart, stepDay } from './series.ts'
 
 const day = (date: string, masi: number | null, market_cap: number | null): MarketDay => ({
   date,
@@ -55,5 +55,20 @@ describe('buildSeries', () => {
       { date: '2026-01-06', value: 200, average: null },
       { date: '2026-01-07', value: 300, average: null },
     ])
+  })
+})
+
+describe('stepDay', () => {
+  const days = ['2026-01-02', '2026-01-05', '2026-01-07']
+
+  it('moves to the next or previous known day', () => {
+    expect(stepDay(days, '2026-01-05', 1)).toBe('2026-01-07')
+    expect(stepDay(days, '2026-01-05', -1)).toBe('2026-01-02')
+    expect(stepDay(days, '2026-01-06', -1)).toBe('2026-01-05')
+  })
+
+  it('returns null past either end', () => {
+    expect(stepDay(days, '2026-01-07', 1)).toBeNull()
+    expect(stepDay(days, '2026-01-02', -1)).toBeNull()
   })
 })

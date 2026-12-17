@@ -72,11 +72,26 @@ export function axisScale(min: number, max: number, compact: boolean, count = 5)
   return {
     ticks,
     format: (value) =>
-      `${(value / size).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}${suffix}`,
+      value === 0
+        ? '0'
+        : `${(value / size).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}${suffix}`,
   }
 }
 
 export function formatMadDetail(value: number): string {
-  const [size, suffix] = Math.abs(value) >= 1e9 ? [1e9, 'B'] : [1e6, 'M']
-  return `${(value / size).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${suffix} MAD`
+  const scale = SCALES.find(([size]) => Math.abs(value) >= size && size <= 1e9)
+  if (!scale) return `${formatCount(value)} MAD`
+  return `${(value / scale[0]).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${scale[1]} MAD`
+}
+
+export function formatPrice(value: number): string {
+  return `${formatIndex(value)} MAD`
+}
+
+export function formatCount(value: number): string {
+  return value.toLocaleString('en-US', { maximumFractionDigits: 0 })
+}
+
+export function formatShare(value: number): string {
+  return `${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
 }

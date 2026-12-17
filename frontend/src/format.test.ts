@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { axisScale, formatAxisDate, formatDate, formatMad, formatMadDetail, formatPct, formatShortDate } from './format.ts'
+import {
+  axisScale,
+  formatAxisDate,
+  formatCount,
+  formatDate,
+  formatMad,
+  formatMadDetail,
+  formatPct,
+  formatPrice,
+  formatShare,
+  formatShortDate,
+} from './format.ts'
 
 describe('format', () => {
   it('formats dates without time zone shifts', () => {
@@ -35,6 +46,11 @@ describe('axisScale', () => {
     expect(index.format(19_750)).toBe('19,750')
   })
 
+  it('writes zero without a unit', () => {
+    const fromZero = axisScale(0, 1.4e6, true)
+    expect(fromZero.ticks.map(fromZero.format)).toEqual(['0', '0.5M', '1.0M', '1.5M'])
+  })
+
   it('pads a flat series', () => {
     expect(axisScale(100, 100, false).ticks.length).toBeGreaterThan(1)
   })
@@ -44,5 +60,15 @@ describe('formatMadDetail', () => {
   it('keeps enough precision to compare nearby values', () => {
     expect(formatMadDetail(1_466_520_000_000)).toBe('1,466.52 B MAD')
     expect(formatMadDetail(274_404_217)).toBe('274.40 M MAD')
+    expect(formatMadDetail(48_250)).toBe('48.25 K MAD')
+    expect(formatMadDetail(812.4)).toBe('812 MAD')
+  })
+})
+
+describe('asset formats', () => {
+  it('formats prices, counts and shares', () => {
+    expect(formatPrice(512.3)).toBe('512.30 MAD')
+    expect(formatCount(12_345.6)).toBe('12,346')
+    expect(formatShare(4.5)).toBe('4.50%')
   })
 })

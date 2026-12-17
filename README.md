@@ -2,7 +2,7 @@
 
 Python backend that collects and normalizes market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's site, extracted into PostgreSQL along with scraped boursenews.ma news articles and a derived, normalized market table.
 
-> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend whose first page, the market overview, is live. Next: more pages (asset detail, indices, news), then the fundamentals pipeline with its labeling page.
+> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list and a page per asset. Next: more pages (indices, news), then the fundamentals pipeline with its labeling page.
 
 ---
 
@@ -214,6 +214,13 @@ and calculations themselves live in `backend/app/services/`, so they can be test
 | `GET /api/health` | `{"status": "ok"}` |
 | `GET /api/market/overview` | the latest bulletin date and, for MASI, total market capitalization and total daily volume, the latest value with its change from the previous trading day (404 before any data exists) |
 | `GET /api/market/daily?start=&end=` | one row per trading day: MASI close, total market capitalization and total volume in MAD (dates optional, `YYYY-MM-DD`) |
+| `GET /api/assets` | every symbol in `market_daily` with its latest close, day change (%), market capitalization and traded value, largest first; `listed` is false for assets missing from the latest bulletin |
+| `GET /api/assets/{symbol}` | name, sector, first and latest dates, share of total market capitalization (%), and the latest close, market capitalization and traded value with their change from the previous trading day |
+| `GET /api/assets/{symbol}/daily?start=&end=` | one row per trading day: open, high, low, close, shares traded, traded value (MAD), number of transactions, market capitalization and share of the market (%) |
+| `GET /api/assets/{symbol}/trades?day=` | the day's trades from `market_orders` (market, price, quantity, value, contracts); without `day`, the latest day that has any |
+| `GET /api/assets/{symbol}/volume-profile?start=&end=&bins=` | traded value summed into `bins` (default 20) equal price bands between the lowest and highest traded price in the range |
+
+Every `/api/assets/{symbol}...` route returns 404 for a symbol that isn't in `market_daily`.
 
 To run it on the host instead of in Docker, from `backend/`:
 
@@ -245,14 +252,25 @@ npm run build     # type-check and build into dist/
 Layout:
 
 - `src/api.ts` — typed fetch helpers, one per API route.
-- `src/pages/` — one component per page. `Overview.tsx` has the stat tiles (MASI, market
-  capitalization, daily volume, each with its change from the previous trading day), one row of
-  filters (range 1M/3M/6M/1Y/YTD/All and moving-average window 5–100 days) and three charts: MASI,
-  market capitalization and daily volume, the last two with the daily value and its moving average.
-- `src/components/` — `StatCard`, `ChipGroup` (the filter buttons) and `TimeSeriesChart` (legend,
-  hover tooltip, and a "Show table" view of the plotted values).
+- `src/App.tsx` — the header and the routes (`react-router`): `/` overview, `/assets` asset list,
+  `/assets/:symbol` asset detail.
+- `src/pages/` — one component per page.
+  - `Overview.tsx` has the stat tiles (MASI, market capitalization, daily volume, each with its
+    change from the previous trading day), one row of filters (range 1M/3M/6M/1Y/YTD/All and
+    moving-average window 5–100 days) and three charts: MASI, market capitalization and daily
+    volume, the last two with the daily value and its moving average.
+  - `Assets.tsx` is a sortable table of every asset (symbol, name, sector, close, day change,
+    market cap, traded value) with a search box and a Listed/All switch; a row opens its page.
+  - `AssetDetail.tsx` has the asset's stat tiles (close, market cap, traded value), the same
+    filters, the close price and traded value charts, traded value by price band for the selected
+    range, and the trades of one day (latest by default, with previous/next and a date picker).
+- `src/components/` — `StatCard`, `ChipGroup` (the filter buttons), `PctChange` (arrow and
+  percentage), `TimeSeriesChart` (legend, hover tooltip, and a "Show table" view of the plotted
+  values), `VolumeProfileChart` (horizontal bars, the band holding the latest close highlighted)
+  and `TradesPanel`.
 - `src/series.ts` — range cut-off, moving average and chart series, computed in the browser from
-  `/api/market/daily`, so changing a filter doesn't refetch anything.
+  the daily rows, so changing a filter doesn't refetch them (only the price-band chart refetches,
+  since it's summed in SQL). `src/assetList.ts` filters and sorts the asset list.
 - `src/format.ts` — dates, MAD amounts, percentages and axis ticks.
 - `src/theme.ts` and `src/styles.css` — colors and layout. The chart colors were checked for
   contrast and color-blind separation against the dark panel.
@@ -406,7 +424,8 @@ script has run once.
 
 `web/` is the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots that the
 pipeline stopped producing during the restructure, so its data no longer updates, and its sync
-script was removed along with object storage. Its overview page has been ported to `frontend/`;
+script was removed along with object storage. Its overview page and its per-asset traded value by
+price (`asset.py`'s volume profile) have been ported to `frontend/` and `backend/app/services/`;
 it stays only as a reference for porting its remaining analytics and pages, and will then be
 deleted. It has its own `requirements.txt` and virtual environment: don't install its
 dependencies into `backend/.venv`.

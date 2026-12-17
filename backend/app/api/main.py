@@ -1,11 +1,12 @@
 from fastapi import FastAPI
 
-from app.api.routes import market
+from app.api.routes import assets, market
 
 API_PREFIX = "/api"
 
 app = FastAPI(title="Casablanca Stock Exchange API")
 app.include_router(market.router, prefix=API_PREFIX)
+app.include_router(assets.router, prefix=API_PREFIX)
 
 
 @app.get(f"{API_PREFIX}/health")

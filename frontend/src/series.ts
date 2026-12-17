@@ -1,12 +1,8 @@
-import type { MarketDay } from './api.ts'
-
 export const RANGES = ['1M', '3M', '6M', '1Y', 'YTD', 'All'] as const
 export type RangeKey = (typeof RANGES)[number]
 
 export const AVERAGE_WINDOWS = [5, 10, 20, 50, 100] as const
 export type AverageWindow = (typeof AVERAGE_WINDOWS)[number]
-
-export type MarketField = 'masi' | 'market_cap' | 'volume'
 
 export type ChartPoint = {
   date: string
@@ -40,9 +36,11 @@ export function movingAverage(values: number[], window: number): number[] {
   return result
 }
 
-export function buildSeries(
-  rows: MarketDay[],
-  field: MarketField,
+export type DatedRow<F extends string> = { date: string } & Record<F, number | null>
+
+export function buildSeries<F extends string>(
+  rows: readonly DatedRow<F>[],
+  field: F,
   window: number | null,
   start: string | null,
 ): ChartPoint[] {
@@ -56,4 +54,9 @@ export function buildSeries(
       average: averages === null ? null : averages[index],
     }))
     .filter((point) => start === null || point.date >= start)
+}
+
+export function stepDay(days: readonly string[], current: string, direction: -1 | 1): string | null {
+  if (direction === 1) return days.find((day) => day > current) ?? null
+  return days.findLast((day) => day < current) ?? null
 }
