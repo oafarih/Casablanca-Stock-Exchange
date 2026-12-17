@@ -1,26 +1,23 @@
+import os
 from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from loguru import logger
 from moto import mock_aws
+from sqlalchemy import create_engine
 
 import app.db.import_duckdb as import_duckdb_module
-import app.extract.extract_reports as extract_reports_module
-import app.orchestration.schedule_utils as schedule_utils_module
-import app.scrape.scrape_boursenews as scrape_boursenews_module
-import app.scrape.scrape_holidays as scrape_holidays_module
 import app.storage.client as client_module
 import app.storage.warehouse as warehouse_module
-import app.transform.process_market as process_market_module
 from app.constants import BUCKET_EXTRACTED, BUCKET_READY, BUCKET_SCRAPED
+
+TEST_DATABASE_URL_ENV_VAR = "TEST_DATABASE_URL"
+ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 ROOT_PATH_MODULES = (
     warehouse_module,
-    schedule_utils_module,
-    scrape_boursenews_module,
-    scrape_holidays_module,
-    extract_reports_module,
-    process_market_module,
     import_duckdb_module,
 )
 
@@ -63,3 +60,27 @@ def warehouse_path(tmp_path, monkeypatch):
 @pytest.fixture
 def fixtures_dir():
     return Path(__file__).parent / "fixtures"
+
+
+def alembic_config(url: str) -> Config:
+    config = Config(str(ALEMBIC_INI))
+    config.set_main_option("sqlalchemy.url", url)
+    return config
+
+
+@pytest.fixture
+def pg_url():
+    url = os.environ.get(TEST_DATABASE_URL_ENV_VAR)
+    if not url:
+        pytest.skip(f"{TEST_DATABASE_URL_ENV_VAR} not set")
+    return url
+
+
+@pytest.fixture
+def pg_engine(pg_url):
+    config = alembic_config(pg_url)
+    command.upgrade(config, "head")
+    engine = create_engine(pg_url)
+    yield engine
+    engine.dispose()
+    command.downgrade(config, "base")

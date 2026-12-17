@@ -1,39 +1,31 @@
 import io
 import re
 
-import duckdb
 import numpy as np
 import pandas as pd
 import pdfplumber
+from sqlalchemy import Engine, select
 
 from app.constants import (
     ASSETS,
-    BUCKET_EXTRACTED,
     BUCKET_SCRAPED,
     INDEXES,
     ISIN_CHANGE,
     NAME_CHANGE,
-    ROOT_PATH,
     SECTORS,
     TABLE_TITLES_DAILY,
 )
+from app.db.models import (
+    BulletinIndex,
+    BulletinPrice,
+    BulletinTransaction,
+    IngestedReport,
+)
+from app.db.ops import insert_frame, mark_ingested
+from app.db.session import get_engine
 from app.log import logged
 from app.storage.client import get_client
-from app.storage.warehouse import (
-    already_ingested as warehouse_already_ingested,
-)
-from app.storage.warehouse import (
-    ensure_ingested_table,
-    mark_ingested,
-    pull_warehouse,
-    push_warehouse,
-)
 
-WAREHOUSE_NAME = "reports"
-FACT_PRICES = "fact_prices"
-FACT_TRANSACTIONS = "fact_transactions"
-FACT_INDEX = "fact_index"
-INGESTED_REPORTS = "_ingested_reports"
 REPORTS_PREFIX = "reports/"
 
 
@@ -452,46 +444,10 @@ def process_index(text: str) -> pd.DataFrame:
     return df
 
 
-def ensure_tables(con) -> None:
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_PRICES} (
-            isin VARCHAR,
-            asset VARCHAR,
-            number_of_shares BIGINT,
-            sector_abbreviation VARCHAR,
-            par_value BIGINT,
-            open DOUBLE,
-            close DOUBLE,
-            high DOUBLE,
-            low DOUBLE,
-            best_bid DOUBLE,
-            best_offer DOUBLE,
-            date DATE
-        )
-    """)
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_TRANSACTIONS} (
-            asset VARCHAR,
-            price DOUBLE,
-            quantity DOUBLE,
-            quantity_mad DOUBLE,
-            number_of_contracts DOUBLE,
-            market VARCHAR,
-            date DATE
-        )
-    """)
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_INDEX} (
-            asset VARCHAR,
-            close DOUBLE,
-            date DATE
-        )
-    """)
-    ensure_ingested_table(con, INGESTED_REPORTS, {"report_date": "DATE"})
-
-
-def already_ingested(con, source_key: str) -> bool:
-    return warehouse_already_ingested(con, INGESTED_REPORTS, source_key)
+def pending_keys(engine: Engine, keys: list[str]) -> list[str]:
+    with engine.connect() as conn:
+        done = set(conn.execute(select(IngestedReport.source_key)).scalars())
+    return [k for k in keys if k not in done]
 
 
 def list_daily_pdf_keys(client) -> list[str]:
@@ -507,7 +463,7 @@ def list_daily_pdf_keys(client) -> list[str]:
 
 
 @logged(suppress=True)
-def extract_one_pdf(con, client, key: str) -> bool:
+def extract_one_pdf(engine: Engine, client, key: str) -> bool:
     date_str = key.rsplit("/", 1)[-1].split("_")[0]
     date = pd.to_datetime(date_str)
 
@@ -533,33 +489,20 @@ def extract_one_pdf(con, client, key: str) -> bool:
     df_transactions["date"] = date
     df_index["date"] = date
 
-    con.execute(f"INSERT INTO {FACT_PRICES} SELECT * FROM df_prices")
-    con.execute(
-        f"INSERT INTO {FACT_TRANSACTIONS} SELECT * FROM df_transactions"
-    )
-    con.execute(f"INSERT INTO {FACT_INDEX} SELECT * FROM df_index")
-    mark_ingested(con, INGESTED_REPORTS, key, report_date=date.date())
+    with engine.begin() as conn:
+        insert_frame(conn, BulletinPrice, df_prices)
+        insert_frame(conn, BulletinTransaction, df_transactions)
+        insert_frame(conn, BulletinIndex, df_index)
+        mark_ingested(conn, IngestedReport, key, report_date=date.date())
     return True
 
 
 @logged
 def main() -> int:
     client = get_client()
-    pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
-
-    con = duckdb.connect(
-        str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
-    )
-    ensure_tables(con)
-
-    keys = list_daily_pdf_keys(client)
-    pending = [k for k in keys if not already_ingested(con, k)]
-    ingested = sum(1 for key in pending if extract_one_pdf(con, client, key))
-    con.close()
-
-    if ingested:
-        push_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
-    return ingested
+    engine = get_engine()
+    pending = pending_keys(engine, list_daily_pdf_keys(client))
+    return sum(1 for key in pending if extract_one_pdf(engine, client, key))
 
 
 if __name__ == "__main__":

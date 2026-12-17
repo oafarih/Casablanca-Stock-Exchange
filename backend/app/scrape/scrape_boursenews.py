@@ -1,25 +1,18 @@
 import re
 import time
 
-import duckdb
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
+from sqlalchemy import Connection, Engine, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.constants import BUCKET_SCRAPED, HEADERS_BOURSE_NEWS, ROOT_PATH
+from app.constants import HEADERS_BOURSE_NEWS
+from app.db.models import IngestedArticle, NewsArticle
+from app.db.ops import count_rows, mark_ingested, to_records
+from app.db.session import get_engine
 from app.log import logged
-from app.storage.client import get_client
-from app.storage.warehouse import (
-    ensure_ingested_table,
-    mark_ingested,
-    pull_warehouse,
-    push_warehouse,
-)
 
-NEWS_WAREHOUSE_NAME = "boursenews"
-NEWS_KEY = "news/boursenews.duckdb"
-ARTICLES_TABLE = "articles"
-INGESTED_ARTICLES_TABLE = "_ingested_articles"
 ARTICLE_COLUMNS = [
     "url",
     "category",
@@ -37,47 +30,22 @@ ARTICLE_COLUMNS = [
 ]
 
 
-def ensure_articles_table(con) -> None:
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {ARTICLES_TABLE} (
-            url VARCHAR PRIMARY KEY,
-            category VARCHAR,
-            title VARCHAR,
-            date VARCHAR,
-            lead VARCHAR,
-            body VARCHAR,
-            image_url VARCHAR,
-            tags VARCHAR[],
-            title_listing VARCHAR,
-            date_listing VARCHAR,
-            author_listing VARCHAR,
-            excerpt_listing VARCHAR,
-            error VARCHAR
-        )
-    """)
-    ensure_ingested_table(con, INGESTED_ARTICLES_TABLE)
-
-
-def existing_urls(con) -> set[str]:
-    rows = con.execute(f"SELECT url FROM {ARTICLES_TABLE}").fetchall()
-    return {normalize_url(r[0]) for r in rows}
+def existing_urls(conn: Connection) -> set[str]:
+    return {normalize_url(url) for url in conn.execute(select(NewsArticle.url)).scalars()}
 
 
 def normalize_article_record(article: dict) -> dict:
     return {col: article.get(col) for col in ARTICLE_COLUMNS}
 
 
-def insert_articles(con, articles: list[dict]) -> int:
+def insert_articles(conn: Connection, articles: list[dict]) -> int:
     if not articles:
         return 0
-    rows = [normalize_article_record(a) for a in articles]
-    df = pd.DataFrame(rows, columns=ARTICLE_COLUMNS)  # noqa: F841
-    before = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
-    con.execute(
-        f"INSERT INTO {ARTICLES_TABLE} SELECT * FROM df ON CONFLICT (url) DO NOTHING"
-    )
-    after = con.execute(f"SELECT COUNT(*) FROM {ARTICLES_TABLE}").fetchone()[0]
-    return after - before
+    df = pd.DataFrame([normalize_article_record(a) for a in articles], columns=ARTICLE_COLUMNS)
+    before = count_rows(conn, NewsArticle)
+    statement = pg_insert(NewsArticle).on_conflict_do_nothing(index_elements=["url"])
+    conn.execute(statement, to_records(df))
+    return count_rows(conn, NewsArticle) - before
 
 
 def normalize_url(url: str) -> str:
@@ -310,7 +278,7 @@ def scrape_full_for_listings(
 
 @logged
 def run(
-        client,
+        engine: Engine,
         *,
         scrape_all_pages: bool,
         max_new_articles: int | None,
@@ -319,13 +287,8 @@ def run(
         listing_delay: float,
         article_delay: float,
     ) -> int:
-    pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
-    con = duckdb.connect(
-        str(ROOT_PATH / "data" / "warehouse" / f"{NEWS_WAREHOUSE_NAME}.duckdb")
-    )
-    ensure_articles_table(con)
-
-    have = existing_urls(con)
+    with engine.connect() as conn:
+        have = existing_urls(conn)
     session = requests.Session()
 
     last_page = end_page
@@ -345,16 +308,13 @@ def run(
     )
 
     if not listings:
-        con.close()
         return 0
 
     fetched = scrape_full_for_listings(session, listings, delay=article_delay)
-    inserted = insert_articles(con, fetched)
-    for row in fetched:
-        mark_ingested(con, INGESTED_ARTICLES_TABLE, normalize_url(row["url"]))
-    con.close()
-
-    push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
+    with engine.begin() as conn:
+        inserted = insert_articles(conn, fetched)
+        for row in fetched:
+            mark_ingested(conn, IngestedArticle, normalize_url(row["url"]))
     return inserted
 
 
@@ -368,7 +328,7 @@ def main() -> None:
     ARTICLE_DELAY = 1.0
 
     run(
-        client=get_client(),
+        engine=get_engine(),
         scrape_all_pages=SCRAPE_ALL,
         max_new_articles=None if SCRAPE_ALL else MAX_NEW_ARTICLES,
         start_page=START_PAGE,

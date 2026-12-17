@@ -2,7 +2,7 @@ import io
 
 import duckdb
 import pandas as pd
-from sqlalchemy import Engine, delete, insert
+from sqlalchemy import Engine
 
 from app.constants import BUCKET_EXTRACTED, BUCKET_READY, BUCKET_SCRAPED, ROOT_PATH
 from app.db.models import (
@@ -17,29 +17,28 @@ from app.db.models import (
     MarketOrder,
     NewsArticle,
 )
+from app.db.ops import model_columns, replace_frame
 from app.db.session import get_engine
-from app.extract.extract_reports import (
-    FACT_INDEX,
-    FACT_PRICES,
-    FACT_TRANSACTIONS,
-    INGESTED_REPORTS,
-)
-from app.extract.extract_reports import WAREHOUSE_NAME as REPORTS_WAREHOUSE_NAME
 from app.log import logged
-from app.scrape.scrape_boursenews import (
-    ARTICLES_TABLE,
-    INGESTED_ARTICLES_TABLE,
-    NEWS_KEY,
-    NEWS_WAREHOUSE_NAME,
-)
-from app.scrape.scrape_holidays import FACT_HOLIDAYS, HOLIDAYS_KEY
-from app.scrape.scrape_holidays import WAREHOUSE_NAME as HOLIDAYS_WAREHOUSE_NAME
 from app.storage.client import get_client, object_exists
 from app.storage.warehouse import pull_warehouse
-from app.transform.process_market import FACT_MARKET, FACT_ORDERS, MARKET_WAREHOUSE_NAME
 
 INFO_KEY = "info.csv"
-CHUNK_SIZE = 5000
+REPORTS_WAREHOUSE_NAME = "reports"
+MARKET_WAREHOUSE_NAME = "market"
+NEWS_WAREHOUSE_NAME = "boursenews"
+NEWS_KEY = "news/boursenews.duckdb"
+HOLIDAYS_WAREHOUSE_NAME = "holidays"
+HOLIDAYS_KEY = "holidays/holidays.duckdb"
+FACT_PRICES = "fact_prices"
+FACT_TRANSACTIONS = "fact_transactions"
+FACT_INDEX = "fact_index"
+INGESTED_REPORTS = "_ingested_reports"
+FACT_MARKET = "fact_market"
+FACT_ORDERS = "fact_orders"
+ARTICLES_TABLE = "articles"
+INGESTED_ARTICLES_TABLE = "_ingested_articles"
+FACT_HOLIDAYS = "fact_holidays"
 
 WAREHOUSES = [
     (
@@ -74,10 +73,6 @@ WAREHOUSES = [
 ]
 
 
-def model_columns(model) -> list[str]:
-    return [c.name for c in model.__table__.columns if c.name != "id"]
-
-
 def read_table(con, table: str, columns: list[str]) -> pd.DataFrame | None:
     rows = con.execute("SELECT table_name FROM information_schema.tables").fetchall()
     existing = {row[0] for row in rows}
@@ -88,19 +83,10 @@ def read_table(con, table: str, columns: list[str]) -> pd.DataFrame | None:
     return con.execute(f"SELECT {', '.join(selected)} FROM {table}").df()
 
 
-def to_records(df: pd.DataFrame) -> list[dict]:
-    clean = df.astype(object).where(df.notna(), None)
-    return clean.to_dict("records")
-
-
 @logged
 def replace_rows(engine: Engine, model, df: pd.DataFrame) -> int:
-    records = to_records(df)
     with engine.begin() as conn:
-        conn.execute(delete(model))
-        for start in range(0, len(records), CHUNK_SIZE):
-            conn.execute(insert(model), records[start : start + CHUNK_SIZE])
-    return len(records)
+        return replace_frame(conn, model, df)
 
 
 @logged

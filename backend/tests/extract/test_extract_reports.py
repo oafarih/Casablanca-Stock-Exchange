@@ -1,23 +1,42 @@
-import duckdb
+from datetime import date
+
 import pandas as pd
+import pytest
+from sqlalchemy import select
 
 import app.extract.extract_reports as extract_reports_module
 from app.constants import TABLE_TITLES_DAILY
+from app.db.models import (
+    BulletinIndex,
+    BulletinPrice,
+    BulletinTransaction,
+    IngestedReport,
+)
+from app.db.ops import count_rows, mark_ingested
 from app.extract.extract_reports import (
-    already_ingested,
     check_numeric_or_status,
     clean_numeric_series,
-    ensure_tables,
     extract_capital_sector_par,
     extract_one_pdf,
     format_numbers,
     format_transactions_numbers,
     get_table_pages,
     list_daily_pdf_keys,
+    pending_keys,
     process_index,
     process_prices,
     process_transactions,
 )
+
+FAKE_PAGES = {
+    0: (
+        "ACTIONS\n"
+        "AFRIQUIA GAZ MA0000010951 2500000 100 PEG "
+        "3 500,00 3 520,00 3 550,00 3 480,00 T 3 519,00 3 521,00\n"
+    ),
+    1: "PHYSIONOMIE DES TRANSACTIONS\nMARCHE CENTRAL\nAFRIQUIA GAZ 3 520,00 100 352 000,00 5\nTOTAL GENERAL\n",
+    2: "INDICES\nMASI 15 234,56 1,23 %\n",
+}
 
 
 def test_format_numbers_merges_space_separated_thousands():
@@ -206,30 +225,13 @@ def test_get_table_pages_matches_doubled_letter_variant():
     assert pages["PRICES"] == [0]
 
 
-def test_already_ingested_tracks_source_keys():
-    con = duckdb.connect(":memory:")
-    ensure_tables(con)
-    assert already_ingested(con, "reports/2025-01-01_daily_report.pdf") is False
-
-    con.execute(
-        "INSERT INTO _ingested_reports (source_key, report_date) VALUES (?, ?)",
-        ["reports/2025-01-01_daily_report.pdf", "2025-01-01"],
-    )
-    assert already_ingested(con, "reports/2025-01-01_daily_report.pdf") is True
-    con.close()
-
-
-def test_ensure_tables_is_idempotent():
-    con = duckdb.connect(":memory:")
-    ensure_tables(con)
-    ensure_tables(con)
-    tables = {row[0] for row in con.execute("SHOW TABLES").fetchall()}
-    assert {
-        "fact_prices",
-        "fact_transactions",
-        "fact_index",
-        "_ingested_reports",
-    }.issubset(tables)
+@pytest.mark.postgres
+def test_pending_keys_skips_ingested_reports(pg_engine):
+    done = "reports/2025-01-01_daily_report.pdf"
+    new = "reports/2025-01-02_daily_report.pdf"
+    with pg_engine.begin() as conn:
+        mark_ingested(conn, IngestedReport, done, report_date=date(2025, 1, 1))
+    assert pending_keys(pg_engine, [done, new]) == [new]
 
 
 def test_list_daily_pdf_keys_lists_only_pdfs(s3_client):
@@ -254,36 +256,41 @@ def test_list_daily_pdf_keys_lists_only_pdfs(s3_client):
     ]
 
 
-def test_extract_one_pdf_ingests_rows_and_is_idempotent(s3_client, monkeypatch):
+@pytest.mark.postgres
+def test_extract_one_pdf_ingests_rows_and_is_idempotent(s3_client, pg_engine, monkeypatch):
     key = "reports/2025-01-15_daily_report.pdf"
     s3_client.put_object(Bucket="cse-scraped", Key=key, Body=b"fake-pdf-bytes")
 
-    fake_pages = {
-        0: (
-            "ACTIONS\n"
-            "AFRIQUIA GAZ MA0000010951 2500000 100 PEG "
-            "3 500,00 3 520,00 3 550,00 3 480,00 T 3 519,00 3 521,00\n"
-        ),
-        1: "PHYSIONOMIE DES TRANSACTIONS\nMARCHE CENTRAL\nAFRIQUIA GAZ 3 520,00 100 352 000,00 5\nTOTAL GENERAL\n",
-        2: "INDICES\nMASI 15 234,56 1,23 %\n",
-    }
-    monkeypatch.setattr(extract_reports_module, "get_text", lambda pdf_source: fake_pages)
+    monkeypatch.setattr(extract_reports_module, "get_text", lambda pdf_source: FAKE_PAGES)
 
-    con = duckdb.connect(":memory:")
-    ensure_tables(con)
+    assert extract_one_pdf(pg_engine, s3_client, key) is True
 
-    extract_one_pdf(con, s3_client, key)
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, BulletinPrice) == 1
+        assert count_rows(conn, BulletinTransaction) == 1
+        assert count_rows(conn, BulletinIndex) == 1
+        price = conn.execute(select(BulletinPrice)).one()
+        report = conn.execute(select(IngestedReport)).one()
+    assert price.date == date(2025, 1, 15)
+    assert price.asset == "AFRIQUIA GAZ"
+    assert report.report_date == date(2025, 1, 15)
+    assert pending_keys(pg_engine, list_daily_pdf_keys(s3_client)) == []
 
-    assert con.execute("SELECT COUNT(*) FROM fact_prices").fetchone()[0] == 1
-    assert (
-        con.execute("SELECT COUNT(*) FROM fact_transactions").fetchone()[0] == 1
+
+@pytest.mark.postgres
+def test_extract_one_pdf_rolls_back_and_returns_none_on_failure(
+        s3_client, pg_engine, monkeypatch
+    ):
+    key = "reports/2025-01-15_daily_report.pdf"
+    s3_client.put_object(Bucket="cse-scraped", Key=key, Body=b"fake-pdf-bytes")
+    monkeypatch.setattr(extract_reports_module, "get_text", lambda pdf_source: FAKE_PAGES)
+    monkeypatch.setattr(
+        extract_reports_module,
+        "process_index",
+        lambda text: pd.DataFrame({"asset": ["MASI"], "close": ["not a number"]}),
     )
-    assert con.execute("SELECT COUNT(*) FROM fact_index").fetchone()[0] == 1
-    assert already_ingested(con, key) is True
 
-    pending = [
-        k for k in list_daily_pdf_keys(s3_client) if not already_ingested(con, k)
-    ]
-    assert pending == []
-    con.close()
-    con.close()
+    assert extract_one_pdf(pg_engine, s3_client, key) is None
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, BulletinPrice) == 0
+    assert pending_keys(pg_engine, [key]) == [key]

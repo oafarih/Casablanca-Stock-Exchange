@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.constants import BUCKET_EXTRACTED, BUCKET_READY, BUCKET_SCRAPED
-from app.db.import_duckdb import main, model_columns, read_table, to_records
+from app.db.import_duckdb import main, read_table
 from app.db.models import (
     Asset,
     BulletinIndex,
@@ -17,6 +17,7 @@ from app.db.models import (
     MarketDaily,
     NewsArticle,
 )
+from app.db.ops import model_columns, to_records
 
 
 def _write_reports_warehouse(path):

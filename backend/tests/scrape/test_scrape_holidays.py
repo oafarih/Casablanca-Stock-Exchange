@@ -1,15 +1,14 @@
 from datetime import UTC, date, datetime
 
-import duckdb
 import pandas as pd
 import pytest
 import responses
+from sqlalchemy import select
 
+from app.db.models import Holiday
+from app.db.ops import count_rows
 from app.scrape.scrape_holidays import (
-    FACT_HOLIDAYS,
-    HOLIDAYS_KEY,
     HOLIDAYS_URL,
-    ensure_table,
     fetch_holidays_html,
     parse_holidays,
     run,
@@ -52,9 +51,8 @@ def test_parse_holidays_raises_when_settings_missing():
         parse_holidays("<html><body>no settings here</body></html>", SCRAPED_AT)
 
 
-def test_upsert_holidays_replaces_same_year_batch():
-    con = duckdb.connect(":memory:")
-    ensure_table(con)
+@pytest.mark.postgres
+def test_upsert_holidays_replaces_same_year_batch(pg_engine):
     first_fetch = pd.DataFrame(
         [_holiday("2026-01-01"), _holiday("2026-03-20", is_confirmed=False)]
     )
@@ -62,50 +60,51 @@ def test_upsert_holidays_replaces_same_year_batch():
         [_holiday("2026-01-01"), _holiday("2026-03-20", is_confirmed=True)]
     )
 
-    written_first = upsert_holidays(con, first_fetch)
-    written_second = upsert_holidays(con, later_fetch)
+    with pg_engine.begin() as conn:
+        written_first = upsert_holidays(conn, first_fetch)
+        written_second = upsert_holidays(conn, later_fetch)
 
     assert written_first == 2
     assert written_second == 2
-    assert con.execute(f"SELECT COUNT(*) FROM {FACT_HOLIDAYS}").fetchone()[0] == 2
-    confirmed = con.execute(
-        f"SELECT is_confirmed FROM {FACT_HOLIDAYS} WHERE date = '2026-03-20'"
-    ).fetchone()[0]
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, Holiday) == 2
+        confirmed = conn.execute(
+            select(Holiday.is_confirmed).where(Holiday.date == date(2026, 3, 20))
+        ).scalar_one()
     assert confirmed is True
-    con.close()
 
 
-def test_upsert_holidays_preserves_other_years():
-    con = duckdb.connect(":memory:")
-    ensure_table(con)
+@pytest.mark.postgres
+def test_upsert_holidays_preserves_other_years(pg_engine):
     year_2026 = pd.DataFrame([_holiday("2026-01-01")])
     year_2027 = pd.DataFrame([_holiday("2027-01-01")])
 
-    upsert_holidays(con, year_2026)
-    upsert_holidays(con, year_2027)
-    upsert_holidays(con, year_2026)
+    with pg_engine.begin() as conn:
+        upsert_holidays(conn, year_2026)
+        upsert_holidays(conn, year_2027)
+        upsert_holidays(conn, year_2026)
 
-    rows = con.execute(f"SELECT date FROM {FACT_HOLIDAYS} ORDER BY 1").fetchall()
-    assert [r[0] for r in rows] == [date(2026, 1, 1), date(2027, 1, 1)]
-    con.close()
+    with pg_engine.connect() as conn:
+        dates = conn.execute(select(Holiday.date).order_by(Holiday.date)).scalars().all()
+    assert dates == [date(2026, 1, 1), date(2027, 1, 1)]
 
 
+def test_upsert_holidays_skips_empty_frame():
+    assert upsert_holidays(None, pd.DataFrame()) == 0
+
+
+@pytest.mark.postgres
 @responses.activate
-def test_run_end_to_end_writes_rows_and_uploads_warehouse(
-        s3_client, warehouse_path, fixtures_dir
-    ):
+def test_run_end_to_end_writes_rows(pg_engine, fixtures_dir):
     html = (fixtures_dir / "holidays.html").read_text(encoding="utf-8")
     responses.add(responses.GET, HOLIDAYS_URL, body=html, status=200)
 
-    run(s3_client)
+    assert run(pg_engine) == 3
 
-    con = duckdb.connect(str(warehouse_path / "holidays.duckdb"))
-    count = con.execute(f"SELECT COUNT(*) FROM {FACT_HOLIDAYS}").fetchone()[0]
-    con.close()
-    assert count == 3
-
-    head = s3_client.head_object(Bucket="cse-scraped", Key=HOLIDAYS_KEY)
-    assert head["ContentLength"] > 0
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, Holiday) == 3
+        scraped_at = conn.execute(select(Holiday.scraped_at)).scalars().first()
+    assert scraped_at.tzinfo is None
 
 
 @responses.activate

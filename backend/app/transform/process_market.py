@@ -1,21 +1,17 @@
-import io
-
-import duckdb
 import pandas as pd
-from botocore.exceptions import ClientError
+from sqlalchemy import Engine
 
-from app.constants import BUCKET_EXTRACTED, BUCKET_READY, ROOT_PATH
+from app.db.models import (
+    Asset,
+    BulletinIndex,
+    BulletinPrice,
+    BulletinTransaction,
+    MarketDaily,
+    MarketOrder,
+)
+from app.db.ops import read_frame, replace_frame
+from app.db.session import get_engine
 from app.log import logged
-from app.storage.client import get_client
-from app.storage.warehouse import pull_warehouse, push_warehouse
-
-REPORTS_WAREHOUSE_NAME = "reports"
-MARKET_WAREHOUSE_NAME = "market"
-FACT_PRICES = "fact_prices"
-FACT_TRANSACTIONS = "fact_transactions"
-FACT_INDEX = "fact_index"
-FACT_MARKET = "fact_market"
-FACT_ORDERS = "fact_orders"
 
 SPLIT_TOLERANCE = 0.10
 MATERIAL_SHARES_THRESHOLD = 0.15
@@ -26,45 +22,17 @@ BONUS_SHARE_RATIO_TOLERANCE = 0.10
 
 
 class ProcessMarket:
-    def __init__(self) -> None:
-        client = get_client()
-        self.df_info = self._load_info_csv(client)
-
-        pull_warehouse(client, REPORTS_WAREHOUSE_NAME, BUCKET_EXTRACTED)
-        con = duckdb.connect(
-            str(
-                ROOT_PATH
-                / "data"
-                / "warehouse"
-                / f"{REPORTS_WAREHOUSE_NAME}.duckdb"
-            ),
-            read_only=True,
-        )
-        try:
-            self.df_prices = self.get_tables(con, FACT_PRICES)
-            self.df_transactions = self.get_tables(con, FACT_TRANSACTIONS)
-            self.df_index = self.get_tables(con, FACT_INDEX)
-        finally:
-            con.close()
-
-    @staticmethod
-    def _load_info_csv(client) -> pd.DataFrame:
-        try:
-            info_bytes = client.get_object(Bucket=BUCKET_READY, Key="info.csv")[
-                "Body"
-            ].read()
-        except ClientError as e:
-            error_code = e.response.get("Error", {}).get("Code", "")
-            if error_code in ("404", "NoSuchKey", "NotFound"):
-                raise RuntimeError(
-                    f"{BUCKET_READY}/info.csv not found. Run `python -m app.storage.migrate_raw` "
-                    "first to upload it."
-                ) from e
-            raise
-        return pd.read_csv(io.BytesIO(info_bytes))
-
-    def get_tables(self, con, table: str) -> pd.DataFrame:
-        return con.execute(f"SELECT * FROM {table}").df()
+    def __init__(self, engine: Engine | None = None) -> None:
+        self.engine = engine or get_engine()
+        with self.engine.connect() as conn:
+            self.df_info = read_frame(conn, Asset)
+            self.df_prices = read_frame(conn, BulletinPrice)
+            self.df_transactions = read_frame(conn, BulletinTransaction)
+            self.df_index = read_frame(conn, BulletinIndex)
+        if self.df_info.empty:
+            raise RuntimeError(
+                "assets table is empty. Run `python -m app.db.import_duckdb` to load info.csv."
+            )
 
     def _merge_info(self) -> None:
         self.df_prices["date"] = pd.to_datetime(self.df_prices["date"])
@@ -463,30 +431,14 @@ class ProcessMarket:
         )
 
     @logged
-    def save_market(self, df: pd.DataFrame) -> None:
-        client = get_client()
-        pull_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
-        con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{MARKET_WAREHOUSE_NAME}.duckdb")
-        )
-        try:
-            con.execute(f"CREATE OR REPLACE TABLE {FACT_MARKET} AS SELECT * FROM df")
-        finally:
-            con.close()
-        push_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
+    def save_market(self, df: pd.DataFrame) -> int:
+        with self.engine.begin() as conn:
+            return replace_frame(conn, MarketDaily, df)
 
     @logged
-    def save_orders(self, df: pd.DataFrame) -> None:
-        client = get_client()
-        pull_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
-        con = duckdb.connect(
-            str(ROOT_PATH / "data" / "warehouse" / f"{MARKET_WAREHOUSE_NAME}.duckdb")
-        )
-        try:
-            con.execute(f"CREATE OR REPLACE TABLE {FACT_ORDERS} AS SELECT * FROM df")
-        finally:
-            con.close()
-        push_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
+    def save_orders(self, df: pd.DataFrame) -> int:
+        with self.engine.begin() as conn:
+            return replace_frame(conn, MarketOrder, df)
 
 
 @logged

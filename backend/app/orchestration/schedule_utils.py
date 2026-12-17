@@ -1,28 +1,17 @@
 from datetime import date
 from zoneinfo import ZoneInfo
 
-import duckdb
+from sqlalchemy import Engine, select
 
-from app.constants import BUCKET_SCRAPED, ROOT_PATH
-from app.scrape.scrape_holidays import FACT_HOLIDAYS, HOLIDAYS_KEY
-from app.scrape.scrape_holidays import WAREHOUSE_NAME as HOLIDAYS_WAREHOUSE_NAME
-from app.storage.client import get_client
-from app.storage.warehouse import pull_warehouse
+from app.db.models import Holiday
+from app.db.session import get_engine
 
 CASABLANCA_TZ = ZoneInfo("Africa/Casablanca")
 
 
-def get_holiday_dates(client) -> set[date]:
-    pull_warehouse(client, HOLIDAYS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=HOLIDAYS_KEY)
-    db_path = ROOT_PATH / "data" / "warehouse" / f"{HOLIDAYS_WAREHOUSE_NAME}.duckdb"
-    if not db_path.exists():
-        return set()
-    con = duckdb.connect(str(db_path), read_only=True)
-    try:
-        rows = con.execute(f"SELECT date FROM {FACT_HOLIDAYS}").fetchall()
-    finally:
-        con.close()
-    return {r[0] for r in rows}
+def get_holiday_dates(engine: Engine) -> set[date]:
+    with engine.connect() as conn:
+        return set(conn.execute(select(Holiday.date)).scalars())
 
 
 def is_trading_day(day: date, holiday_dates: set[date]) -> bool:
@@ -31,4 +20,4 @@ def is_trading_day(day: date, holiday_dates: set[date]) -> bool:
 
 def should_run_daily(context) -> bool:
     today = context.scheduled_execution_time.astimezone(CASABLANCA_TZ).date()
-    return is_trading_day(today, get_holiday_dates(get_client()))
+    return is_trading_day(today, get_holiday_dates(get_engine()))

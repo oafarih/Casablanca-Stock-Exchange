@@ -1,7 +1,17 @@
-import duckdb
+import datetime as dt
+
 import pandas as pd
 import pytest
+from sqlalchemy import insert, select
 
+from app.db.models import (
+    Asset,
+    BulletinPrice,
+    BulletinTransaction,
+    MarketDaily,
+    MarketOrder,
+)
+from app.db.ops import count_rows
 from app.transform.process_market import ProcessMarket
 
 DATES = ["2025-01-13", "2025-01-14", "2025-01-15"]
@@ -474,33 +484,58 @@ def test_get_orders_keeps_every_market_row(process_market):
     assert block_row["quantity"] == pytest.approx(5000.0)
 
 
-def test_save_market_writes_fact_market_to_cse_ready(
-        process_market, s3_client, warehouse_path
-    ):
+@pytest.mark.postgres
+def test_save_market_replaces_market_daily(process_market, pg_engine):
+    process_market.engine = pg_engine
     df = process_market.get_market()
-    process_market.save_market(df)
 
-    obj = s3_client.get_object(Bucket="cse-ready", Key="market.duckdb")
-    assert obj["ContentLength"] > 0
+    assert process_market.save_market(df) == len(df)
+    assert process_market.save_market(df) == len(df)
 
-    con = duckdb.connect(str(warehouse_path / "market.duckdb"), read_only=True)
-    count = con.execute("SELECT COUNT(*) FROM fact_market").fetchone()[0]
-    con.close()
-    assert count == len(df)
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, MarketDaily) == len(df)
+        dates = set(conn.execute(select(MarketDaily.date)).scalars())
+    assert dates == {dt.date.fromisoformat(d) for d in DATES}
 
 
-def test_save_orders_writes_fact_orders_to_cse_ready(
-        process_market, s3_client, warehouse_path
-    ):
-    df_market = process_market.get_market()
-    df_orders = process_market.get_orders(df_market)
-    process_market.save_market(df_market)
-    process_market.save_orders(df_orders)
+@pytest.mark.postgres
+def test_save_orders_replaces_market_orders(process_market, pg_engine):
+    process_market.engine = pg_engine
+    df_orders = process_market.get_orders(process_market.get_market())
 
-    obj = s3_client.get_object(Bucket="cse-ready", Key="market.duckdb")
-    assert obj["ContentLength"] > 0
+    assert process_market.save_orders(df_orders) == len(df_orders)
+    assert process_market.save_orders(df_orders) == len(df_orders)
 
-    con = duckdb.connect(str(warehouse_path / "market.duckdb"), read_only=True)
-    count = con.execute("SELECT COUNT(*) FROM fact_orders").fetchone()[0]
-    con.close()
-    assert count == len(df_orders)
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, MarketOrder) == len(df_orders)
+
+
+@pytest.mark.postgres
+def test_init_loads_assets_and_bulletin_tables(pg_engine):
+    with pg_engine.begin() as conn:
+        conn.execute(
+            insert(Asset),
+            [{"symbol": "GAZ", "asset": "AFRIQUIA GAZ", "type": "stock", "sector": "Petrole"}],
+        )
+        conn.execute(
+            insert(BulletinPrice),
+            [{"date": dt.date(2025, 1, 13), "asset": "AFRIQUIA GAZ", "close": 3500.0}],
+        )
+        conn.execute(
+            insert(BulletinTransaction),
+            [{"date": dt.date(2025, 1, 13), "asset": "AFRIQUIA GAZ", "price": 3500.0}],
+        )
+
+    processor = ProcessMarket(pg_engine)
+
+    assert processor.df_info["symbol"].tolist() == ["GAZ"]
+    assert len(processor.df_prices) == 1
+    assert "id" not in processor.df_prices.columns
+    assert len(processor.df_transactions) == 1
+    assert processor.df_index.empty
+
+
+@pytest.mark.postgres
+def test_init_requires_assets(pg_engine):
+    with pytest.raises(RuntimeError):
+        ProcessMarket(pg_engine)

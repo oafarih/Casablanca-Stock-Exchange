@@ -66,18 +66,20 @@ services:
     container_name: cse-dagster-webserver
     command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "app.orchestration.definitions"]
     depends_on:
+      db:
+        condition: service_healthy
       buckets-init:
         condition: service_completed_successfully
     environment:
       BUCKETS_ROOT_USER: ${BUCKETS_ROOT_USER:?set BUCKETS_ROOT_USER in .env}
       BUCKETS_ROOT_PASSWORD: ${BUCKETS_ROOT_PASSWORD:?set BUCKETS_ROOT_PASSWORD in .env}
       BUCKETS_ENDPOINT: http://buckets:9000
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       DAGSTER_HOME: /opt/dagster/dagster_home
     ports:
       - "3000:3000"
     volumes:
       - ./data/dagster_home:/opt/dagster/dagster_home
-      - ./data/warehouse:/app/data/warehouse
     restart: unless-stopped
 
   dagster-daemon:
@@ -88,16 +90,18 @@ services:
     container_name: cse-dagster-daemon
     command: ["dagster-daemon", "run", "-m", "app.orchestration.definitions"]
     depends_on:
+      db:
+        condition: service_healthy
       buckets-init:
         condition: service_completed_successfully
     environment:
       BUCKETS_ROOT_USER: ${BUCKETS_ROOT_USER:?set BUCKETS_ROOT_USER in .env}
       BUCKETS_ROOT_PASSWORD: ${BUCKETS_ROOT_PASSWORD:?set BUCKETS_ROOT_PASSWORD in .env}
       BUCKETS_ENDPOINT: http://buckets:9000
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       DAGSTER_HOME: /opt/dagster/dagster_home
     volumes:
       - ./data/dagster_home:/opt/dagster/dagster_home
-      - ./data/warehouse:/app/data/warehouse
     restart: unless-stopped
 
 volumes:

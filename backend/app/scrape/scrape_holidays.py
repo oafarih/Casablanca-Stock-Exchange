@@ -2,21 +2,19 @@ import json
 import re
 from datetime import UTC, datetime
 
-import duckdb
 import pandas as pd
 import requests
 import urllib3
+from sqlalchemy import Connection, Engine, delete, extract
 
-from app.constants import BUCKET_SCRAPED, HEADERS_CSE, ROOT_PATH
+from app.constants import HEADERS_CSE
+from app.db.models import Holiday
+from app.db.ops import insert_frame
+from app.db.session import get_engine
 from app.log import logged
-from app.storage.client import get_client
-from app.storage.warehouse import pull_warehouse, push_warehouse
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-WAREHOUSE_NAME = "holidays"
-HOLIDAYS_KEY = "holidays/holidays.duckdb"
-FACT_HOLIDAYS = "fact_holidays"
 HOLIDAYS_URL = "https://www.casablanca-bourse.com/market-data/jours-feries"
 
 SETTINGS_JSON_RE = re.compile(
@@ -24,18 +22,6 @@ SETTINGS_JSON_RE = re.compile(
 )
 
 HOLIDAY_COLUMNS = ["date", "label", "nature", "is_confirmed", "scraped_at"]
-
-
-def ensure_table(con) -> None:
-    con.execute(f"""
-        CREATE TABLE IF NOT EXISTS {FACT_HOLIDAYS} (
-            date DATE,
-            label VARCHAR,
-            nature VARCHAR,
-            is_confirmed BOOLEAN,
-            scraped_at TIMESTAMP
-        )
-    """)
 
 
 def parse_holidays(html: str, scraped_at: datetime) -> pd.DataFrame:
@@ -61,16 +47,12 @@ def parse_holidays(html: str, scraped_at: datetime) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=HOLIDAY_COLUMNS)
 
 
-def upsert_holidays(con, df: pd.DataFrame) -> int:
+def upsert_holidays(conn: Connection, df: pd.DataFrame) -> int:
     if df.empty:
         return 0
-    for year in pd.to_datetime(df["date"]).dt.year.unique():
-        con.execute(
-            f"DELETE FROM {FACT_HOLIDAYS} WHERE EXTRACT(YEAR FROM date) = ?",
-            [int(year)],
-        )
-    con.execute(f"INSERT INTO {FACT_HOLIDAYS} SELECT * FROM df")
-    return len(df)
+    years = [int(y) for y in pd.to_datetime(df["date"]).dt.year.unique()]
+    conn.execute(delete(Holiday).where(extract("year", Holiday.date).in_(years)))
+    return insert_frame(conn, Holiday, df)
 
 
 def fetch_holidays_html(session: requests.Session) -> str:
@@ -80,27 +62,16 @@ def fetch_holidays_html(session: requests.Session) -> str:
 
 
 @logged
-def run(client) -> int:
-    pull_warehouse(client, WAREHOUSE_NAME, BUCKET_SCRAPED, key=HOLIDAYS_KEY)
-    con = duckdb.connect(
-        str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
-    )
-    ensure_table(con)
-
-    session = requests.Session()
-    scraped_at = datetime.now(UTC)
-    df = parse_holidays(fetch_holidays_html(session), scraped_at)
-    written = upsert_holidays(con, df)
-    con.close()
-
-    if written:
-        push_warehouse(client, WAREHOUSE_NAME, BUCKET_SCRAPED, key=HOLIDAYS_KEY)
-    return written
+def run(engine: Engine) -> int:
+    scraped_at = datetime.now(UTC).replace(tzinfo=None)
+    df = parse_holidays(fetch_holidays_html(requests.Session()), scraped_at)
+    with engine.begin() as conn:
+        return upsert_holidays(conn, df)
 
 
 @logged
 def main() -> None:
-    run(get_client())
+    run(get_engine())
 
 
 if __name__ == "__main__":

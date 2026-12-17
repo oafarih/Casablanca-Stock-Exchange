@@ -1,8 +1,10 @@
-import duckdb
+import pytest
 import responses
+from sqlalchemy import select
 
+from app.db.models import IngestedArticle, NewsArticle
+from app.db.ops import count_rows
 from app.scrape.scrape_boursenews import (
-    ensure_articles_table,
     existing_urls,
     insert_articles,
     merge_listing_into_article,
@@ -64,31 +66,35 @@ def test_merge_listing_into_article_returns_full_when_no_listing():
     assert merge_listing_into_article(full, None) == full
 
 
-def test_insert_articles_deduplicates_by_url():
-    con = duckdb.connect(":memory:")
-    ensure_articles_table(con)
-
-    article = {"url": "https://boursenews.ma/a", "title": "A"}
-    inserted_first = insert_articles(con, [article])
-    inserted_second = insert_articles(con, [article])
+@pytest.mark.postgres
+def test_insert_articles_deduplicates_by_url(pg_engine):
+    article = {"url": "https://boursenews.ma/a", "title": "A", "tags": ["x", "y"]}
+    with pg_engine.begin() as conn:
+        inserted_first = insert_articles(conn, [article])
+        inserted_second = insert_articles(conn, [article, article])
 
     assert inserted_first == 1
     assert inserted_second == 0
-    assert con.execute("SELECT COUNT(*) FROM articles").fetchone()[0] == 1
-    con.close()
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, NewsArticle) == 1
+        assert conn.execute(select(NewsArticle.tags)).scalar_one() == ["x", "y"]
 
 
-def test_existing_urls_returns_normalized_set():
-    con = duckdb.connect(":memory:")
-    ensure_articles_table(con)
-    insert_articles(con, [{"url": "https://boursenews.ma/a/"}])
-    assert existing_urls(con) == {"https://boursenews.ma/a"}
-    con.close()
+def test_insert_articles_skips_empty_list():
+    assert insert_articles(None, []) == 0
 
 
+@pytest.mark.postgres
+def test_existing_urls_returns_normalized_set(pg_engine):
+    with pg_engine.begin() as conn:
+        insert_articles(conn, [{"url": "https://boursenews.ma/a/"}])
+        assert existing_urls(conn) == {"https://boursenews.ma/a"}
+
+
+@pytest.mark.postgres
 @responses.activate
 def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
-        s3_client, warehouse_path, fixtures_dir
+        pg_engine, fixtures_dir
     ):
     listing_html = (fixtures_dir / "boursenews_listing.html").read_text(encoding="utf-8")
     article_html = (fixtures_dir / "boursenews_article.html").read_text(encoding="utf-8")
@@ -112,8 +118,13 @@ def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
         status=200,
     )
 
-    run(
-        s3_client,
+    with pg_engine.begin() as conn:
+        insert_articles(
+            conn, [{"url": "https://boursenews.ma/marches/attijariwafa-bank-dividende"}]
+        )
+
+    inserted = run(
+        pg_engine,
         scrape_all_pages=False,
         max_new_articles=10,
         start_page=1,
@@ -122,10 +133,8 @@ def test_run_end_to_end_scrapes_new_articles_and_skips_known_ones(
         article_delay=0,
     )
 
-    obj = s3_client.get_object(Bucket="cse-scraped", Key="news/boursenews.duckdb")
-    assert obj["ContentLength"] > 0
-
-    con = duckdb.connect(str(warehouse_path / "boursenews.duckdb"), read_only=True)
-    count = con.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
-    con.close()
-    assert count == 2
+    assert inserted == 1
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, NewsArticle) == 2
+        ingested = conn.execute(select(IngestedArticle.source_key)).scalars().all()
+    assert ingested == ["https://boursenews.ma/marches/afriquia-gaz-resultats-2025"]

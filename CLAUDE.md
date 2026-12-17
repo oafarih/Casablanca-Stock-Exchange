@@ -5,13 +5,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Python data toolkit for **Bourse de Casablanca** (Casablanca Stock Exchange). It scrapes official
-PDF bulletins and boursenews.ma articles, extracts them into DuckDB warehouses, and
-normalizes/transforms the result into analysis-ready dataframes. Everything is driven by object
-storage (S3-compatible), not local files — see "Storage backend" below before touching any script.
+PDF bulletins and boursenews.ma articles, extracts them into PostgreSQL, and
+normalizes/transforms the result into analysis-ready tables. Raw bulletin PDFs live in object
+storage (S3-compatible) for now — see "Storage backend" below.
 
 ## Restructure in progress
 
-The repo is being migrated, one PR per step, to a frontend → backend → database design: a React +
+The repo is being migrated, one step at a time, to a frontend → backend → database design. Each
+step is committed straight to the `restructure` branch (no pull requests; `main` stays untouched
+until the owner says otherwise), and the owner pulls and tests it locally. The target: a React +
 TypeScript + Vite frontend, a FastAPI backend (read API plus an ingestion worker with a simple
 scheduler replacing Dagster), and PostgreSQL replacing the DuckDB-on-buckets warehouses, with raw
 files in a local folder. Data scope is exactly three components: (1) prices — OHLC + transactions
@@ -23,22 +25,33 @@ unless the owner asks (they're recoverable from git history). Step 1 moved `src`
 `backend/tests/`; step 2 added PostgreSQL (`db` compose
 service, SQLAlchemy models in `backend/app/db/models.py`, Alembic migrations in
 `backend/migrations/`, and `python -m app.db.import_duckdb`, which empties and refills every
-Postgres table from the DuckDB warehouses and `info.csv`). The pipeline scripts described below
-still read and write DuckDB; moving them to Postgres is step 3.
+Postgres table from the DuckDB warehouses and `info.csv`; it was run once and must not be re-run
+now that the pipeline writes new rows to Postgres). Step 3 moved every pipeline script to read
+and write Postgres directly; the DuckDB warehouses are no longer written, and the `assets` table
+replaces `info.csv` as the symbol manifest. Next: a simple scheduler worker replacing Dagster and
+raw PDFs in a local folder instead of object storage, then the FastAPI read API, the
+fundamentals pipeline with its labeling page, and the React frontend.
+
+Scripts touch the database only through `backend/app/db/ops.py`'s helpers (`read_frame`,
+`insert_frame`, `replace_frame`, `count_rows`, `already_ingested`, `mark_ingested`, `to_records`)
+and the engine from `backend/app/db/session.py`'s `get_engine()`, which reads `DATABASE_URL`.
+Each script's `run(engine, ...)`/`main()` takes or builds an engine and wraps every write in
+`engine.begin()`, so a failure rolls back the whole unit (one PDF, one batch of articles).
 
 Schema changes go through Alembic: edit `models.py`, then `uv run alembic revision --autogenerate
 -m "..."` and strip the generated `# ###` comment lines. Tests needing Postgres are marked
 `postgres`, use the `pg_engine` fixture in `tests/db/conftest.py` (upgrade to head, downgrade to
 base after), and read `TEST_DATABASE_URL` (skipped when unset; CI sets it with a `postgres:17`
-service). `pytest-socket` allows only `127.0.0.1`/`localhost` and unix sockets.
+service). `pg_engine` lives in `tests/conftest.py`. `pytest-socket` allows only
+`127.0.0.1`/`localhost` and unix sockets.
 
 ## Setup & commands
 
 ```bash
 cd backend                    # all backend commands run from here; .env, data/ and logs/ stay at the repo root
 uv sync                       # install deps from pyproject.toml / uv.lock (Python >=3.12)
-docker compose up -d --build  # (from the repo root) bring up the object store + Dagster (required before running any scrape/extract/transform script)
-uv run pytest                 # run the test suite (mocked S3/duckdb; Postgres tests need TEST_DATABASE_URL)
+docker compose up -d --build  # (from the repo root) bring up Postgres, the object store and Dagster (required before running any scrape/extract/transform script)
+uv run pytest                 # run the test suite (mocked S3/HTTP; Postgres tests need TEST_DATABASE_URL)
 uv run alembic upgrade head   # create/upgrade the Postgres tables (needs DATABASE_URL in .env)
 uv run ruff check .           # lint
 ```
@@ -54,22 +67,23 @@ This codebase also has no comments or docstrings: don't add explanatory `#` comm
 the only comments that belong in this codebase are linter directives such as `# noqa: E402` —
 and don't add docstrings, module-level or on any function/method, however short.
 
-`backend/tests/` mirrors `backend/app/` (`tests/storage/`, `tests/extract/`, `tests/scrape/`, `tests/transform/`,
-plus `tests/test_constants.py`). Storage/scrape/extract tests mock S3 with `moto` (`mock_aws`,
+`backend/tests/` mirrors `backend/app/` (`tests/db/`, `tests/storage/`, `tests/extract/`, `tests/scrape/`,
+`tests/transform/`, `tests/orchestration/`, plus `tests/test_constants.py`). Anything that reads or
+writes a table runs against a real Postgres through `pg_engine` (no database mocking). Storage/scrape/extract tests mock S3 with `moto` (`mock_aws`,
 autouse fixtures in `tests/conftest.py`) and HTTP with `responses` — never a real endpoint or
 network call. Transform tests build small synthetic DataFrames by hand and call the
-`ProcessMarket` methods directly (via `__new__`, bypassing `__init__`'s S3
-pull). CI (`.github/workflows/ci.yml`) runs lint + tests on push/PR to
-`main`, with no docker-compose and no real credentials.
+`ProcessMarket` methods directly (via `__new__`, bypassing `__init__`'s database
+load). CI (`.github/workflows/ci.yml`) runs lint + tests on push/PR to
+`main` and `restructure`, with a `postgres:17` service, no docker-compose and no real credentials.
 
 ### Pipeline scripts (run as modules from `backend/`, not files)
 
 ```bash
 python -m app.scrape.scrape_reports      # download daily bulletin PDFs -> cse-scraped
-python -m app.extract.extract_reports    # parse PDFs -> reports.duckdb -> cse-extracted
-python -m app.scrape.scrape_boursenews   # boursenews.ma articles -> boursenews.duckdb -> cse-scraped
-python -m app.scrape.scrape_holidays     # market holiday calendar -> holidays.duckdb -> cse-scraped
-python -m app.transform.process_market      # normalize daily prices -> market.duckdb -> cse-ready
+python -m app.extract.extract_reports    # parse PDFs -> bulletin_prices/bulletin_transactions/bulletin_index
+python -m app.scrape.scrape_boursenews   # boursenews.ma articles -> news_articles
+python -m app.scrape.scrape_holidays     # market holiday calendar -> holidays
+python -m app.transform.process_market   # normalize daily prices -> market_daily/market_orders
 ```
 
 Each of the above can still be run directly on the host as shown. They're also orchestrated by
@@ -82,48 +96,39 @@ read it before changing anything storage-related.
 
 ## Architecture
 
-The pipeline has four stages, each its own subpackage under `backend/app/`, and each stage's DuckDB
-warehouse lives in a different bucket, plus a fifth subpackage that orchestrates them:
+The pipeline has stages, each its own subpackage under `backend/app/`, all writing to the
+Postgres tables in `backend/app/db/models.py`, plus a subpackage that orchestrates them:
 
-1. **`backend/app/scrape/`** — fetches raw source material and uploads it as-is to `cse-scraped`
-   (bulletin PDFs under `reports/`).
-   The exception is the news scraper, `scrape_boursenews.py`, which parses listing/article pages
-   inline and stores the result directly as a DuckDB warehouse (`boursenews.duckdb`, table
-   `articles` plus an `_ingested_articles` tracking table) under `news/`, since there's no
-   separate raw-then-extract step for scraped HTML. `scrape_reports.py` has no DuckDB warehouse
-   at all and dedups purely via `object_exists()`/re-upload, without the `_ingested_*` pattern.
+1. **`backend/app/scrape/`** — `scrape_reports.py` fetches bulletin PDFs and uploads them as-is to
+   `cse-scraped` under `reports/`, deduping via `object_exists()`, with no database table.
+   The news scraper, `scrape_boursenews.py`, parses listing/article pages inline and inserts
+   straight into `news_articles` (`url` primary key, `ON CONFLICT DO NOTHING`) plus
+   `ingested_articles`, since there's no separate raw-then-extract step for scraped HTML.
    `scrape_holidays.py` also parses inline, with no extract step: a plain GET of
    `https://www.casablanca-bourse.com/market-data/jours-feries` embeds the calendar as JSON in a
-   `drupalSettings` script tag (`drupalSettings.boursenova.holidays`), which it parses into `fact_holidays` in `holidays.duckdb` (`holidays/holidays.duckdb` under `cse-scraped`). The
+   `drupalSettings` script tag (`drupalSettings.boursenova.holidays`), which it parses into the `holidays` table. The
    page only ever exposes the current year's calendar (no year query param support — tested and
    confirmed), and lunar-holiday dates start `is_confirmed: false` and get confirmed later in the
    year, so each run deletes that year's existing rows and re-inserts the fresh batch, scoped by year — this preserves
    prior years' rows collected by earlier runs rather than overwriting the whole table.
-2. **`backend/app/extract/`** — parses raw bulletin PDFs (`pdfplumber`) into typed DuckDB fact tables.
-   Idempotent: `extract_reports.py` tracks what it has already ingested in `_ingested_reports`, via the shared `ensure_ingested_table`/
-   `already_ingested`/`mark_ingested` helpers in `backend/app/storage/warehouse.py`, and only processes
-   new source files per run. The news scraper under `backend/app/scrape/` uses the same three helpers
-   for an `_ingested_articles` table, alongside (not instead of) its `articles.url` PRIMARY KEY
-   dedup — see point 1 above.
-3. **`backend/app/storage/`** — the sync layer everything else depends on:
-   - `client.py`: `get_client()` builds the boto3 S3 client from `.env`; import this rather than
-     constructing a client anywhere else.
-   - `warehouse.py`: `pull_warehouse()`/`push_warehouse()` — DuckDB is embedded/single-writer, so
-     the pattern is "download the whole `.duckdb` file locally, work on it, upload it back",
-     not a live connection to the bucket. Every extract/transform script starts with
-     `pull_warehouse()` and, if it added rows, ends with `push_warehouse()`. `warehouse.py` also
-     has the generic `ensure_ingested_table`/`already_ingested`/`mark_ingested` helpers described
-     in point 2.
-4. **`backend/app/transform/`** — `ProcessMarket` in `process_market.py`, which pulls a warehouse read-only and
-   produces cleaned/joined pandas DataFrames (splits, bonus shares, market-cap dominance, etc) for
-   use from notebooks/analysis code. It also writes its output back out, with a `main()` for
-   running as a daily pipeline step, overwriting (not appending — the full result is recomputed
-   from source warehouses each run) its own warehouse in `cse-ready`:
-   - `ProcessMarket.save_market()` → `market.duckdb` (table `fact_market`), and
-     `ProcessMarket.save_orders()` → the same `market.duckdb` (table `fact_orders` — the
-     `reports.duckdb` `fact_transactions` rows with `price`/`quantity` normalized by the same
-     per-`(asset, date)` ratio `fact_market`'s `close` was, derived from `close` / raw close so
-     it can never drift out of sync with whatever `get_market()` actually did). Run
+2. **`backend/app/extract/`** — parses raw bulletin PDFs (`pdfplumber`, read from `cse-scraped`)
+   into `bulletin_prices`, `bulletin_transactions` and `bulletin_index`. Idempotent:
+   `extract_reports.py` skips keys already in `ingested_reports` (`pending_keys`), and
+   `extract_one_pdf` writes one PDF's rows and its `ingested_reports` row in a single transaction,
+   so a PDF that fails to parse leaves nothing behind and is retried next run.
+3. **`backend/app/storage/`** — `client.py`: `get_client()` builds the boto3 S3 client from
+   `.env`; import this rather than constructing a client anywhere else. `warehouse.py`:
+   `pull_warehouse()`/`push_warehouse()` download/upload a whole `.duckdb` file; only the
+   one-time `app.db.import_duckdb` still uses them.
+4. **`backend/app/transform/`** — `ProcessMarket` in `process_market.py`. Its `__init__(engine=None)`
+   loads `assets`, `bulletin_prices`, `bulletin_transactions` and `bulletin_index` into pandas
+   (raising if `assets` is empty) and produces cleaned/joined DataFrames (splits, bonus shares,
+   market-cap dominance, etc). Its `main()` runs it as a daily pipeline step, replacing (not
+   appending — the full result is recomputed each run) its output tables:
+   - `ProcessMarket.save_market()` → `market_daily`, and `ProcessMarket.save_orders()` →
+     `market_orders` (the `bulletin_transactions` rows with `price`/`quantity` normalized by the
+     same per-`(asset, date)` ratio `market_daily`'s `close` was, derived from `close` / raw close
+     so it can never drift out of sync with whatever `get_market()` actually did). Run
      `python -m app.transform.process_market` after `extract_reports.py`.
 5. **`backend/app/orchestration/`** — Dagster wiring, not a pipeline stage of its own. `assets.py` has one
    `@asset` per script, each just calling that script's `main()`; `deps=` on the asset encodes the
@@ -143,13 +148,13 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    "is this a trading day" logic between cron syntax and code). `is_trading_day(day,
    holiday_dates)` is the predicate (weekday `< 5` and not in the holiday set). It reads
    `context.scheduled_execution_time` (the tick's nominal time, not
-   wall-clock `datetime.now()`, so evaluation is deterministic) and call `get_holiday_dates()`,
-   which pulls `holidays.duckdb` (a no-op once cached locally, same as every other
-   `pull_warehouse()` call) and reads `fact_holidays` — an empty set, not an error, if that
-   warehouse doesn't exist yet (e.g. before `scrape_holidays.py` has ever run). `monthly_schedule`
+   wall-clock `datetime.now()`, so evaluation is deterministic) and calls
+   `get_holiday_dates(engine)`, which reads the `holidays` table — an empty set, not an error,
+   before `scrape_holidays.py` has ever run. `monthly_schedule`
    has no `should_execute`; it always runs on its cron tick.
-6. **`web/`** — a separate [Reflex](https://reflex.dev) dashboard app that visualizes the
-   warehouses the backend pipeline produces. It is not part of the backend pipeline or Dagster
+6. **`web/`** — a separate [Reflex](https://reflex.dev) dashboard app that visualizes the old
+   DuckDB warehouses, which stopped updating in restructure step 3 (it is stale until the React
+   frontend replaces it). It is not part of the backend pipeline or Dagster
    orchestration (no `@asset`, no schedule) and has its own `requirements.txt`/virtualenv,
    entirely separate from `backend/pyproject.toml`/`backend/.venv` — never install its
    dependencies into the backend venv or vice versa. It will be replaced by the React frontend. It never reads object storage or a warehouse
@@ -174,12 +179,13 @@ needs an entry added to one of these dicts rather than a code change in the pars
 differ by industry.
 
 Every script under `backend/app/scrape`, `backend/app/extract`, and `backend/app/transform` also defines its own
-warehouse name, DuckDB table/dataframe names, and object-storage bucket keys as top-of-file
-constants — a plain constant for a static string (e.g. `FACT_PRICES = "fact_prices"`), or a
+object-storage bucket keys, URLs and other literals as top-of-file
+constants (table names come from the models, never string literals) — a plain constant for a
+static string (e.g. `REPORTS_PREFIX = "reports/"`), or a
 top-level `lambda` for a key that needs an argument (e.g. `REPORT_KEY = lambda
 date_str: f"reports/{date_str}_daily_report.pdf"` in `scrape_reports.py`). This is separate
 from `backend/app/constants.py`'s project-wide domain data above — these are per-script literals, kept
-local to the file that owns that name, so no table name or bucket key is ever typed as a literal
+local to the file that owns that name, so no bucket key is ever typed as a literal
 string more than once within the same script.
 
 ### Storage backend
@@ -190,32 +196,28 @@ restarts/rebuilds. Three buckets, each versioned:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw bulletin PDFs under `reports/` (immutable source of truth), plus `news/boursenews.duckdb` — scraped news articles, and `holidays/holidays.duckdb` (`fact_holidays`) from `scrape_holidays.py`. |
-| `cse-extracted` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated extraction from daily PDFs. |
-| `cse-ready` | `info.csv` (symbol manifest `process_market.py` reads), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`). |
+| `cse-scraped` | Raw bulletin PDFs under `reports/` (immutable source of truth, still read and written), plus the old `news/boursenews.duckdb` and `holidays/holidays.duckdb`, no longer written. |
+| `cse-extracted` | The old `reports.duckdb`, no longer written. |
+| `cse-ready` | The old `info.csv`, `market.duckdb` and `ohlcv.duckdb`, no longer written; read only by `import_duckdb` and the old `web/` dashboard. |
 
-`data/` is gitignored entirely — `data/warehouse/`, `data/buckets/`, `data/dagster_home/` are all
-local working state, not committed. A fresh clone needs
-`docker compose up -d` plus a real `.env` before any script will run; `pull_warehouse()` calls
-will otherwise start from an empty database rather than failing, so a missing `.env`/container is
-more likely to surface as "why is my data empty" than as an explicit error — check `.env` and
-`docker compose ps` first when debugging that.
+`data/` is gitignored entirely — `data/warehouse/` (old DuckDB files the import cached),
+`data/buckets/`, `data/dagster_home/` are all local working state, not committed. Postgres data
+lives in the `pgdata` named volume. A fresh clone needs `docker compose up -d` plus a real `.env`
+(`DATABASE_URL`, `POSTGRES_*`, `BUCKETS_*`) before any script will run.
 
 ### Orchestration
 
 `docker compose up -d --build` also brings up `dagster-webserver` (UI on `localhost:3000`) and
 `dagster-daemon` (evaluates the two schedules and actually launches runs — the webserver alone
 doesn't). Both build from `backend/Dockerfile` (`python:3.12-slim` + `uv sync --no-dev`, no browser),
-with the repo root as build context and `WORKDIR /app/backend`, so `ROOT_PATH` resolves to `/app`
-and the `./data/warehouse:/app/data/warehouse` bind mount lines up. Both depend on `buckets-init`
-finishing successfully.
+with the repo root as build context and `WORKDIR /app/backend`, so `ROOT_PATH` resolves to `/app`.
+Both depend on `db` being healthy and `buckets-init` finishing successfully.
 
-Both containers get `BUCKETS_ENDPOINT` overridden to `http://buckets:9000` in
-`docker-compose.yml` (`.env`'s `http://localhost:9000` only resolves for scripts run on the host)
+Both containers get `BUCKETS_ENDPOINT` overridden to `http://buckets:9000` and `DATABASE_URL`
+to `db:5432` (built from `POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`) in
+`docker-compose.yml`, since `.env`'s `localhost` addresses only resolve for scripts run on the host,
 and share `DAGSTER_HOME=/opt/dagster/dagster_home`,
-bind-mounted to `./data/dagster_home` so schedule state and run history survive restarts, same as
-`./data/warehouse` is bind-mounted in so `pull_warehouse()`'s local-file cache behaves the same
-inside the container as on the host.
+bind-mounted to `./data/dagster_home` so schedule state and run history survive restarts.
 
 ### Logging
 
