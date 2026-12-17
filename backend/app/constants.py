@@ -2,10 +2,8 @@
 from pathlib import Path
 
 ROOT_PATH = Path(__file__).resolve().parents[2]
-# Buckets
-BUCKET_SCRAPED = "cse-scraped"
-BUCKET_EXTRACTED = "cse-extracted"
-BUCKET_READY = "cse-ready"
+RAW_PATH = ROOT_PATH / "data" / "raw"
+REPORTS_DIR = "reports"
 # Scraping
 HEADERS_CSE = {
     "User-Agent": (

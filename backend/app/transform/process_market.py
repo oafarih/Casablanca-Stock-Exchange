@@ -31,7 +31,7 @@ class ProcessMarket:
             self.df_index = read_frame(conn, BulletinIndex)
         if self.df_info.empty:
             raise RuntimeError(
-                "assets table is empty. Run `python -m app.db.import_duckdb` to load info.csv."
+                "assets table is empty: it must hold the symbol list before prices can be normalized."
             )
 
     def _merge_info(self) -> None:

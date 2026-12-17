@@ -21,7 +21,7 @@ from app.extract.extract_reports import (
     format_numbers,
     format_transactions_numbers,
     get_table_pages,
-    list_daily_pdf_keys,
+    list_report_keys,
     pending_keys,
     process_index,
     process_prices,
@@ -234,36 +234,45 @@ def test_pending_keys_skips_ingested_reports(pg_engine):
     assert pending_keys(pg_engine, [done, new]) == [new]
 
 
-def test_list_daily_pdf_keys_lists_only_pdfs(s3_client):
-    s3_client.put_object(
-        Bucket="cse-scraped",
-        Key="reports/2025-01-01_daily_report.pdf",
-        Body=b"a",
-    )
-    s3_client.put_object(
-        Bucket="cse-scraped",
-        Key="reports/2025-01-02_daily_report.pdf",
-        Body=b"b",
-    )
-    s3_client.put_object(
-        Bucket="cse-scraped", Key="reports/readme.txt", Body=b"c"
-    )
+def _write_report(raw_path, key: str) -> None:
+    path = raw_path / key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fake-pdf-bytes")
 
-    keys = list_daily_pdf_keys(s3_client)
-    assert keys == [
+
+def test_list_report_keys_lists_only_finished_pdfs(tmp_path):
+    for name in (
+        "2025-01-02_daily_report.pdf",
+        "2025-01-01_daily_report.pdf",
+        "2025-01-03_daily_report.pdf.tmp",
+        "readme.txt",
+    ):
+        _write_report(tmp_path, f"reports/{name}")
+
+    assert list_report_keys(tmp_path) == [
         "reports/2025-01-01_daily_report.pdf",
         "reports/2025-01-02_daily_report.pdf",
     ]
 
 
+def test_list_report_keys_is_empty_without_folder(tmp_path):
+    assert list_report_keys(tmp_path) == []
+
+
 @pytest.mark.postgres
-def test_extract_one_pdf_ingests_rows_and_is_idempotent(s3_client, pg_engine, monkeypatch):
+def test_extract_one_pdf_ingests_rows_and_is_idempotent(tmp_path, pg_engine, monkeypatch):
     key = "reports/2025-01-15_daily_report.pdf"
-    s3_client.put_object(Bucket="cse-scraped", Key=key, Body=b"fake-pdf-bytes")
+    _write_report(tmp_path, key)
+    opened = []
 
-    monkeypatch.setattr(extract_reports_module, "get_text", lambda pdf_source: FAKE_PAGES)
+    def fake_get_text(pdf_source):
+        opened.append(pdf_source)
+        return FAKE_PAGES
 
-    assert extract_one_pdf(pg_engine, s3_client, key) is True
+    monkeypatch.setattr(extract_reports_module, "get_text", fake_get_text)
+
+    assert extract_one_pdf(pg_engine, tmp_path, key) is True
+    assert opened == [tmp_path / key]
 
     with pg_engine.connect() as conn:
         assert count_rows(conn, BulletinPrice) == 1
@@ -274,15 +283,15 @@ def test_extract_one_pdf_ingests_rows_and_is_idempotent(s3_client, pg_engine, mo
     assert price.date == date(2025, 1, 15)
     assert price.asset == "AFRIQUIA GAZ"
     assert report.report_date == date(2025, 1, 15)
-    assert pending_keys(pg_engine, list_daily_pdf_keys(s3_client)) == []
+    assert pending_keys(pg_engine, list_report_keys(tmp_path)) == []
 
 
 @pytest.mark.postgres
 def test_extract_one_pdf_rolls_back_and_returns_none_on_failure(
-        s3_client, pg_engine, monkeypatch
+        tmp_path, pg_engine, monkeypatch
     ):
     key = "reports/2025-01-15_daily_report.pdf"
-    s3_client.put_object(Bucket="cse-scraped", Key=key, Body=b"fake-pdf-bytes")
+    _write_report(tmp_path, key)
     monkeypatch.setattr(extract_reports_module, "get_text", lambda pdf_source: FAKE_PAGES)
     monkeypatch.setattr(
         extract_reports_module,
@@ -290,7 +299,7 @@ def test_extract_one_pdf_rolls_back_and_returns_none_on_failure(
         lambda text: pd.DataFrame({"asset": ["MASI"], "close": ["not a number"]}),
     )
 
-    assert extract_one_pdf(pg_engine, s3_client, key) is None
+    assert extract_one_pdf(pg_engine, tmp_path, key) is None
     with pg_engine.connect() as conn:
         assert count_rows(conn, BulletinPrice) == 0
     assert pending_keys(pg_engine, [key]) == [key]

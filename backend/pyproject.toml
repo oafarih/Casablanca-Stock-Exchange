@@ -12,16 +12,13 @@ dependencies = [
     "matplotlib>=3.10.8",
     "seaborn>=0.13.2",
     "beautifulsoup4>=4.14.3",
-    "boto3>=1.43.78",
     "python-dotenv>=1.2.3",
-    "duckdb>=1.5.5",
     "loguru>=0.7.3",
     "sqlalchemy>=2.0.43",
     "psycopg[binary]>=3.2.10",
     "alembic>=1.16.5",
-    "moto>=5.2.3",
-    "dagster>=1.13.20",
-    "dagster-webserver>=1.13.20",
+    "apscheduler>=3.11.3,<4",
+    "tzdata>=2026.6",
     "ipykernel>=7.3.0",
 ]
 

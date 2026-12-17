@@ -1,5 +1,5 @@
-import io
 import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -8,10 +8,11 @@ from sqlalchemy import Engine, select
 
 from app.constants import (
     ASSETS,
-    BUCKET_SCRAPED,
     INDEXES,
     ISIN_CHANGE,
     NAME_CHANGE,
+    RAW_PATH,
+    REPORTS_DIR,
     SECTORS,
     TABLE_TITLES_DAILY,
 )
@@ -24,9 +25,8 @@ from app.db.models import (
 from app.db.ops import insert_frame, mark_ingested
 from app.db.session import get_engine
 from app.log import logged
-from app.storage.client import get_client
 
-REPORTS_PREFIX = "reports/"
+PDF_PATTERN = "*.pdf"
 
 
 def get_text(pdf_source) -> dict[int, str]:
@@ -450,25 +450,19 @@ def pending_keys(engine: Engine, keys: list[str]) -> list[str]:
     return [k for k in keys if k not in done]
 
 
-def list_daily_pdf_keys(client) -> list[str]:
-    keys: list[str] = []
-    paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(
-        Bucket=BUCKET_SCRAPED, Prefix=REPORTS_PREFIX
-    ):
-        for obj in page.get("Contents", []):
-            if obj["Key"].endswith(".pdf"):
-                keys.append(obj["Key"])
-    return sorted(keys)
+def list_report_keys(raw_path: Path) -> list[str]:
+    return sorted(
+        path.relative_to(raw_path).as_posix()
+        for path in (raw_path / REPORTS_DIR).glob(PDF_PATTERN)
+    )
 
 
 @logged(suppress=True)
-def extract_one_pdf(engine: Engine, client, key: str) -> bool:
+def extract_one_pdf(engine: Engine, raw_path: Path, key: str) -> bool:
     date_str = key.rsplit("/", 1)[-1].split("_")[0]
     date = pd.to_datetime(date_str)
 
-    pdf_bytes = client.get_object(Bucket=BUCKET_SCRAPED, Key=key)["Body"].read()
-    text = get_text(io.BytesIO(pdf_bytes))
+    text = get_text(raw_path / key)
     tables_page = get_table_pages(text, TABLE_TITLES_DAILY)
 
     text_prices = "".join(
@@ -499,10 +493,9 @@ def extract_one_pdf(engine: Engine, client, key: str) -> bool:
 
 @logged
 def main() -> int:
-    client = get_client()
     engine = get_engine()
-    pending = pending_keys(engine, list_daily_pdf_keys(client))
-    return sum(1 for key in pending if extract_one_pdf(engine, client, key))
+    pending = pending_keys(engine, list_report_keys(RAW_PATH))
+    return sum(1 for key in pending if extract_one_pdf(engine, RAW_PATH, key))
 
 
 if __name__ == "__main__":

@@ -15,4 +15,4 @@ RUN uv sync --no-dev
 
 ENV PATH="/app/backend/.venv/bin:$PATH"
 
-CMD ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "app.orchestration.definitions"]
+CMD ["python", "-m", "app.worker"]
