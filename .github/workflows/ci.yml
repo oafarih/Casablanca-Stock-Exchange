@@ -21,6 +21,22 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cse
+          POSTGRES_PASSWORD: cse
+          POSTGRES_DB: cse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cse -d cse_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://cse:cse@127.0.0.1:5432/cse_test
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3

@@ -2,7 +2,7 @@
 
 Python utilities to collect and normalize market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's media site, structured DuckDB extracts, scraped boursenews.ma news articles, and a derived market-normalization warehouse.
 
-> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Step 1 moved the pipeline into `backend/` and dropped the TradingView (OHLCV and fundamentals), live-market and Le Boursier sources. Until the later steps land, everything below still runs on DuckDB files in object storage, orchestrated by Dagster.
+> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Step 1 moved the pipeline into `backend/` and dropped the TradingView (OHLCV and fundamentals), live-market and Le Boursier sources. Step 2 added PostgreSQL with a one-time import (see "Database"). Until the later steps land, the pipeline below still runs on DuckDB files in object storage, orchestrated by Dagster.
 
 ---
 
@@ -28,6 +28,10 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   ├── app/
 │   │   ├── constants.py            # domain data shared across every stage — see below
 │   │   ├── log.py                  # @logged decorator (loguru), see "Logging"
+│   │   ├── db/
+│   │   │   ├── models.py              # SQLAlchemy models, see "Database"
+│   │   │   ├── session.py             # engine from DATABASE_URL
+│   │   │   └── import_duckdb.py       # one-time DuckDB -> Postgres import
 │   │   ├── scrape/
 │   │   │   ├── scrape_reports.py      # downloads daily bulletin PDFs
 │   │   │   ├── scrape_boursenews.py   # boursenews.ma news articles
@@ -42,6 +46,7 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   │   └── orchestration/
 │   │       ├── assets.py       # one Dagster @asset per script, each calling that script's main()
 │   │       └── definitions.py  # daily_pipeline / monthly_pipeline jobs + schedules
+│   ├── migrations/         # Alembic migrations (alembic.ini next to it)
 │   ├── tests/              # mirrors app/, mocked S3/HTTP — see CLAUDE.md's "Setup & commands"
 │   ├── Dockerfile          # image for dagster-webserver/dagster-daemon (build context is the repo root)
 │   └── pyproject.toml      # backend dependencies and project metadata, managed with uv
@@ -180,6 +185,51 @@ to back up (`rsync`, Time Machine, etc.) independently of Docker.
   the one name you actually set, regardless of what runs underneath.
 - `docker-compose.yml` pins `pgsty/silo` (not the older `pgsty/minio` image name) since that's
   the name receiving primary updates going forward.
+
+---
+
+## Database (PostgreSQL)
+
+Restructure step 2 adds the PostgreSQL database that will replace the DuckDB-on-buckets
+warehouses. For now it sits alongside them: the pipeline scripts still read and write DuckDB, and
+the database is filled by a one-time import. Later steps move each script to write to Postgres
+directly.
+
+- **`db`** service in `docker-compose.yml` (`postgres:17`, container `cse-db`, port `5432`), data
+  kept in the named Docker volume `pgdata` (a named volume rather than a bind mount, since Postgres'
+  data directory permissions don't survive a Windows bind mount). `docker compose down` keeps it;
+  `docker compose down -v` deletes it.
+- `.env` needs `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `DATABASE_URL` (see
+  `.env.example`). `DATABASE_URL` uses the `postgresql+psycopg://` driver prefix.
+- `backend/app/db/models.py` holds the SQLAlchemy models, `backend/app/db/session.py` builds the
+  engine from `DATABASE_URL`, and `backend/migrations/` holds the Alembic migrations.
+
+| Table | Comes from |
+|---|---|
+| `assets` | `cse-ready/info.csv` |
+| `bulletin_prices`, `bulletin_transactions`, `bulletin_index`, `ingested_reports` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`, `_ingested_reports`) |
+| `market_daily`, `market_orders` | `market.duckdb` (`fact_market`, `fact_orders`) |
+| `news_articles`, `ingested_articles` | `news/boursenews.duckdb` (`articles`, `_ingested_articles`) |
+| `holidays` | `holidays/holidays.duckdb` (`fact_holidays`) |
+
+First-time setup, from the repo root then `backend/`:
+
+```bash
+docker compose up -d db
+cd backend
+uv run alembic upgrade head              # create the tables
+uv run python -m app.db.import_duckdb    # copy every DuckDB warehouse and info.csv into Postgres
+```
+
+The import empties each target table and re-inserts it, so it is safe to run again whenever you
+want Postgres to catch up with the warehouses. It reads the same local `data/warehouse/` cache the
+scripts use, downloading a warehouse from its bucket only if no local copy exists.
+
+Tests that need Postgres are marked `postgres` and read `TEST_DATABASE_URL`; they are skipped when
+it isn't set. CI runs them against a `postgres:17` service. To run them locally against the
+compose database: `createdb` a separate `cse_test` database and set
+`TEST_DATABASE_URL=postgresql+psycopg://cse:<password>@localhost:5432/cse_test` (they create and
+drop every table).
 
 ---
 

@@ -4,6 +4,7 @@ import pytest
 from loguru import logger
 from moto import mock_aws
 
+import app.db.import_duckdb as import_duckdb_module
 import app.extract.extract_reports as extract_reports_module
 import app.orchestration.schedule_utils as schedule_utils_module
 import app.scrape.scrape_boursenews as scrape_boursenews_module
@@ -20,6 +21,7 @@ ROOT_PATH_MODULES = (
     scrape_holidays_module,
     extract_reports_module,
     process_market_module,
+    import_duckdb_module,
 )
 
 

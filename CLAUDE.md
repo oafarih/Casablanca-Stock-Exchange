@@ -20,7 +20,17 @@ fundamentals — the owner's own financial-statement PDFs, with labeled pages/bb
 vision model; (3) news — boursenews.ma only. TradingView (OHLCV via `tvdatafeed`, which is no longer public, and
 fundamentals), the live-market quotes and Le Boursier news were removed; don't bring them back
 unless the owner asks (they're recoverable from git history). Step 1 moved `src` → `backend/app/` and `tests/` →
-`backend/tests/`; everything described below is still the current, pre-Postgres behavior.
+`backend/tests/`; step 2 added PostgreSQL (`db` compose
+service, SQLAlchemy models in `backend/app/db/models.py`, Alembic migrations in
+`backend/migrations/`, and `python -m app.db.import_duckdb`, which empties and refills every
+Postgres table from the DuckDB warehouses and `info.csv`). The pipeline scripts described below
+still read and write DuckDB; moving them to Postgres is step 3.
+
+Schema changes go through Alembic: edit `models.py`, then `uv run alembic revision --autogenerate
+-m "..."` and strip the generated `# ###` comment lines. Tests needing Postgres are marked
+`postgres`, use the `pg_engine` fixture in `tests/db/conftest.py` (upgrade to head, downgrade to
+base after), and read `TEST_DATABASE_URL` (skipped when unset; CI sets it with a `postgres:17`
+service). `pytest-socket` allows only `127.0.0.1`/`localhost` and unix sockets.
 
 ## Setup & commands
 
@@ -28,7 +38,8 @@ unless the owner asks (they're recoverable from git history). Step 1 moved `src`
 cd backend                    # all backend commands run from here; .env, data/ and logs/ stay at the repo root
 uv sync                       # install deps from pyproject.toml / uv.lock (Python >=3.12)
 docker compose up -d --build  # (from the repo root) bring up the object store + Dagster (required before running any scrape/extract/transform script)
-uv run pytest                 # run the test suite (mocked S3/duckdb, no docker/network needed)
+uv run pytest                 # run the test suite (mocked S3/duckdb; Postgres tests need TEST_DATABASE_URL)
+uv run alembic upgrade head   # create/upgrade the Postgres tables (needs DATABASE_URL in .env)
 uv run ruff check .           # lint
 ```
 
