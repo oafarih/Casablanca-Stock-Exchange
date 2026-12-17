@@ -177,7 +177,8 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    dependencies into the backend venv or vice versa.
 
 `backend/app/constants.py` is the single source of truth for domain data everything else depends on:
-the paths `ROOT_PATH`/`RAW_PATH`/`REPORTS_DIR`, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), the current
+the paths `ROOT_PATH`/`RAW_PATH`/`REPORTS_DIR`, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), share exchange ratios
+(`SHARE_EXCHANGES`), the current
 `ASSETS`/`REMOVED_ASSETS` listing, MASI index and sector names, and the PDF section-title strings
 (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`) parsers match against — including
 duplicated-letter variants, since some bulletin PDFs extract text with doubled characters. When
@@ -192,6 +193,14 @@ needs its `constants.py` entry *and* an `assets` table row (symbol, sector), the
 IPOs (JET ENERGY `NRJ`, LAPROPHAN `LPH`), the upcoming WATEC (`WTC`) and LABEL VIE becoming
 LABEL VIE GROUPE (symbol LBV becomes LBG, and its history is renamed in place); it goes in the final
 cleanup.
+
+`process_market` infers splits from par-value changes and bonus shares from a price drop followed
+by a matching share-count rise, but it can't infer a merger's exchange ratio: a share-count drop
+with an unchanged par value reads as a capital reduction, which doesn't touch prices. So a merger
+or share consolidation gets a `SHARE_EXCHANGES` entry, `asset: (first day, old shares, new shares)`
+(LABEL VIE GROUPE: 11 LABEL VIE shares became 8 on 2026-12-15). From the first session on or after
+that day, it replaces whatever event was detected there and scales earlier prices by old/new and
+earlier volumes and share counts by new/old, like a split. Rerun `process_market` after adding one.
 
 Every script under `backend/app/scrape`, `backend/app/extract`, and `backend/app/transform` also defines its own
 URLs, file names and other literals as top-of-file constants (table names come from the models,

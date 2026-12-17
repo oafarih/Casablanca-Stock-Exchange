@@ -484,6 +484,130 @@ def test_get_orders_keeps_every_market_row(process_market):
     assert block_row["quantity"] == pytest.approx(5000.0)
 
 
+EXCHANGE_DATES = ["2026-12-11", "2026-12-15", "2026-12-16"]
+
+
+@pytest.fixture
+def exchange_market():
+    rows = [
+        (EXCHANGE_DATES[0], 2_838_000, 3650, 1100),
+        (EXCHANGE_DATES[1], 2_064_000, 5020, 900),
+        (EXCHANGE_DATES[2], 2_064_000, 5050, 700),
+    ]
+    pp = ProcessMarket.__new__(ProcessMarket)
+    pp.df_info = pd.DataFrame(
+        [
+            {
+                "asset": "LABEL VIE GROUPE",
+                "symbol": "LBG",
+                "sector": "Distributeurs",
+                "sector_abbreviation": "DIS",
+            }
+        ]
+    )
+    pp.df_prices = pd.DataFrame(
+        [
+            {
+                "asset": "LABEL VIE GROUPE",
+                "sector_abbreviation": "DIS",
+                "date": day,
+                "par_value": 100,
+                "number_of_shares": shares,
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "best_bid": close,
+                "best_offer": close,
+            }
+            for day, shares, close, _ in rows
+        ]
+    )
+    pp.df_transactions = pd.DataFrame(
+        [
+            {
+                "asset": "LABEL VIE GROUPE",
+                "date": day,
+                "market": "Central",
+                "price": close,
+                "quantity": quantity,
+                "quantity_mad": close * quantity,
+                "number_of_contracts": 1,
+            }
+            for day, _, close, quantity in rows
+        ]
+    )
+    pp.df_index = pd.DataFrame(columns=["asset", "date", "close"])
+    return pp
+
+
+def _corporate_events(pp):
+    pp._merge_info()
+    return pp._classify_corporate_events(pp._merge_prices_and_transactions())
+
+
+def test_get_market_normalizes_share_exchange(exchange_market):
+    df = exchange_market.get_market()
+    assert _closes(df, "LABEL VIE GROUPE") == pytest.approx([3650 * 11 / 8, 5020, 5050])
+
+
+def test_get_market_keeps_market_cap_and_scales_volume_before_share_exchange(
+        exchange_market,
+    ):
+    df = exchange_market.get_market().sort_values("date")
+    assert df["market_capitalization"].iloc[0] == pytest.approx(2_838_000 * 3650)
+    assert df["volume"].iloc[0] == pytest.approx(1100 * 8 / 11)
+    assert df["pct_change"].iloc[1] == pytest.approx(5020 / (3650 * 11 / 8) - 1)
+
+
+def test_get_orders_normalizes_share_exchange(exchange_market):
+    df_orders = exchange_market.get_orders(exchange_market.get_market())
+
+    before = _order_row(df_orders, "LABEL VIE GROUPE", EXCHANGE_DATES[0])
+    assert before["price"] == pytest.approx(3650 * 11 / 8)
+    assert before["quantity"] == pytest.approx(800.0)
+
+    after = _order_row(df_orders, "LABEL VIE GROUPE", EXCHANGE_DATES[1])
+    assert after["price"] == pytest.approx(5020)
+    assert after["quantity"] == pytest.approx(900)
+
+
+def test_share_exchange_replaces_detected_capital_reduction(exchange_market):
+    events = _corporate_events(exchange_market)
+    on_exchange = events[events["date"] == pd.Timestamp(EXCHANGE_DATES[1])]
+
+    assert len(on_exchange) == 1
+    assert on_exchange["event_type"].iloc[0] == "share_exchange"
+    assert on_exchange["split_ratio"].iloc[0] == pytest.approx(11 / 8)
+
+
+def test_share_exchange_on_a_closed_day_applies_from_the_next_session(
+        exchange_market, monkeypatch
+    ):
+    monkeypatch.setattr(
+        "app.transform.process_market.SHARE_EXCHANGES",
+        {"LABEL VIE GROUPE": ("2026-12-12", 11, 8)},
+    )
+    events = _corporate_events(exchange_market)
+    exchange = events[events["event_type"] == "share_exchange"]
+    assert exchange["date"].tolist() == [pd.Timestamp(EXCHANGE_DATES[1])]
+
+
+def test_share_exchange_after_the_last_session_is_ignored(exchange_market, monkeypatch):
+    monkeypatch.setattr(
+        "app.transform.process_market.SHARE_EXCHANGES",
+        {"LABEL VIE GROUPE": ("2027-01-04", 11, 8)},
+    )
+    df = exchange_market.get_market()
+    assert _closes(df, "LABEL VIE GROUPE") == [3650.0, 5020.0, 5050.0]
+
+
+def test_share_exchange_applies_when_no_share_count_changes(exchange_market):
+    exchange_market.df_prices["number_of_shares"] = 2_064_000
+    df = exchange_market.get_market()
+    assert _closes(df, "LABEL VIE GROUPE") == pytest.approx([3650 * 11 / 8, 5020, 5050])
+
+
 @pytest.mark.postgres
 def test_save_market_replaces_market_daily(process_market, pg_engine):
     process_market.engine = pg_engine

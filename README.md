@@ -404,7 +404,8 @@ uv run python -m app.transform.process_market
 
 `ProcessMarket()` loads `assets`, `bulletin_prices`, `bulletin_transactions` and
 `bulletin_index` from Postgres, and `get_market()` joins prices with transactions, detects and backdates bonus-share events, normalizes prices for
-par-value splits and bonus shares, and computes market-cap/turnover/dominance/spread metrics.
+par-value splits, bonus shares and the merger exchange ratios listed in `SHARE_EXCHANGES`
+(`constants.py`), and computes market-cap/turnover/dominance/spread metrics.
 `save_market()` then replaces the contents of `market_daily` with the result rather than
 appending, since the full history is recomputed from the bulletin tables on every run, not
 incrementally extended.

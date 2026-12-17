@@ -1,6 +1,7 @@
 import pandas as pd
 from sqlalchemy import Engine
 
+from app.constants import SHARE_EXCHANGES
 from app.db.models import (
     Asset,
     BulletinIndex,
@@ -19,6 +20,9 @@ MATERIAL_SHARES_THRESHOLD = 0.15
 BONUS_SHARE_DROP_THRESHOLD = -0.10
 BONUS_SHARE_SEARCH_WINDOW = 60
 BONUS_SHARE_RATIO_TOLERANCE = 0.10
+
+SHARE_EXCHANGE_EVENT = "share_exchange"
+PRICE_ADJUSTING_EVENTS = ("split", SHARE_EXCHANGE_EVENT)
 
 
 class ProcessMarket:
@@ -253,10 +257,39 @@ class ProcessMarket:
 
         return pd.DataFrame(checks)
 
+    def _share_exchange_events(self, df: pd.DataFrame) -> pd.DataFrame:
+        rows = []
+        for asset, (day, old_shares, new_shares) in SHARE_EXCHANGES.items():
+            dates = df.loc[
+                (df["asset"] == asset) & (df["date"] >= pd.Timestamp(day)), "date"
+            ]
+            if not dates.empty:
+                rows.append(
+                    {
+                        "asset": asset,
+                        "date": dates.min(),
+                        "event_type": SHARE_EXCHANGE_EVENT,
+                        "split_ratio": old_shares / new_shares,
+                    }
+                )
+        return pd.DataFrame(rows, columns=["asset", "date", "event_type", "split_ratio"])
+
+    def _apply_share_exchanges(
+            self, df: pd.DataFrame, events: pd.DataFrame
+        ) -> pd.DataFrame:
+        exchanges = self._share_exchange_events(df)
+        if exchanges.empty:
+            return events
+        if events.empty:
+            return exchanges
+        keys = pd.MultiIndex.from_frame(exchanges[["asset", "date"]])
+        replaced = pd.MultiIndex.from_frame(events[["asset", "date"]]).isin(keys)
+        return pd.concat([events[~replaced], exchanges], ignore_index=True)
+
     def _classify_corporate_events(self, df: pd.DataFrame) -> pd.DataFrame:
         events = self._detect_corporate_events(df)
         if events.empty:
-            return events
+            return self._apply_share_exchanges(df, events)
 
         classified = events.apply(
             lambda row: self._classify_event(
@@ -269,14 +302,15 @@ class ProcessMarket:
         events = pd.concat([events, classified], axis=1)
 
         events = self._flag_transient_share_changes(df, events)
-        return events
+        return self._apply_share_exchanges(df, events)
 
     def _build_split_adjusted_par_value(
             self, df: pd.DataFrame, events: pd.DataFrame
         ) -> pd.DataFrame:
         df = df.sort_values(["asset", "date"]).copy()
         splits = events.loc[
-            events["event_type"] == "split", ["asset", "date", "split_ratio"]
+            events["event_type"].isin(PRICE_ADJUSTING_EVENTS),
+            ["asset", "date", "split_ratio"],
         ]
 
         df = df.merge(splits, on=["asset", "date"], how="left")
