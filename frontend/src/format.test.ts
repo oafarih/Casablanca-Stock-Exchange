@@ -9,6 +9,7 @@ import {
   formatPct,
   formatPrice,
   formatShare,
+  formatSignedPct,
   formatShortDate,
 } from './format.ts'
 
@@ -70,5 +71,13 @@ describe('asset formats', () => {
     expect(formatPrice(512.3)).toBe('512.30 MAD')
     expect(formatCount(12_345.6)).toBe('12,346')
     expect(formatShare(4.5)).toBe('4.50%')
+  })
+})
+
+describe('formatSignedPct', () => {
+  it('shows the sign of a change', () => {
+    expect(formatSignedPct(2.345)).toBe('+2.35%')
+    expect(formatSignedPct(-1.2)).toBe('−1.20%')
+    expect(formatSignedPct(0)).toBe('0.00%')
   })
 })

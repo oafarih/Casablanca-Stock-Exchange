@@ -95,3 +95,8 @@ export function formatCount(value: number): string {
 export function formatShare(value: number): string {
   return `${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
 }
+
+export function formatSignedPct(value: number): string {
+  const sign = value > 0 ? '+' : value < 0 ? '−' : ''
+  return `${sign}${Math.abs(value).toFixed(2)}%`
+}

@@ -137,7 +137,7 @@ REMOVED_ASSETS = {
     "MA0000011439": "LYDEC",  # delisted in 2022-12-30 / Acquisition by Veolia
     "MA0000011686": "TIMAR",  # delisted in 2024-06-10 / Acquisition by Financière Clasquin Euromed
 }
-INDEXES = [
+BROAD_INDEXES = [
     "MASI",
     "MASI RENTABILITE BRUT",
     "MASI RENTABILITE NET",
@@ -146,6 +146,8 @@ INDEXES = [
     "MASI 20",
     "MASI MID AND SMALL CAP",
     "MASI ESG",
+]
+SECTOR_INDEXES = [
     "MASI AGROALIMENTAIRE / PRODUCTION",
     "MASI ASSURANCES",
     "MASI BATIMENT ET MATERIAUX DE CONSTRUCTION",
@@ -171,6 +173,7 @@ INDEXES = [
     "MASI TELECOMMUNICATIONS",
     "MASI TRANSPORT",
 ]
+INDEXES = BROAD_INDEXES + SECTOR_INDEXES
 SECTORS = {
     "AGR": "Agroalimentaire et Production",
     "ASS": "Assurances",

@@ -2,18 +2,22 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { fetchAssets } from '../api.ts'
 import type { AssetSummary } from '../api.ts'
-import { filterAssets, nextSort, sortAssets } from '../assetList.ts'
-import type { Sort, SortKey } from '../assetList.ts'
+import { ASSET_TEXT_KEYS, filterAssets } from '../assetList.ts'
+import type { AssetSortKey } from '../assetList.ts'
 import { ChipGroup } from '../components/ChipGroup.tsx'
 import { PctChange } from '../components/PctChange.tsx'
+import { SortHeader } from '../components/SortHeader.tsx'
+import type { Column } from '../components/SortHeader.tsx'
 import { formatDate, formatIndex, formatMad } from '../format.ts'
 import { assetUrl } from '../routes.ts'
+import { nextSort, sortRows } from '../table.ts'
+import type { Sort } from '../table.ts'
 import { useApi } from '../useApi.ts'
 
 const SHOW_OPTIONS = ['Listed', 'All'] as const
 type ShowOption = (typeof SHOW_OPTIONS)[number]
 
-const COLUMNS: { key: SortKey; label: string; numeric: boolean }[] = [
+const COLUMNS: Column<AssetSortKey>[] = [
   { key: 'symbol', label: 'Symbol', numeric: false },
   { key: 'name', label: 'Name', numeric: false },
   { key: 'sector', label: 'Sector', numeric: false },
@@ -28,10 +32,10 @@ export function AssetsPage() {
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [show, setShow] = useState<ShowOption>('Listed')
-  const [sort, setSort] = useState<Sort>({ key: 'market_cap', direction: 'descending' })
+  const [sort, setSort] = useState<Sort<AssetSortKey>>({ key: 'market_cap', direction: 'descending' })
 
   const rows = useMemo(
-    () => sortAssets(filterAssets(assets.data ?? [], query, show === 'Listed'), sort),
+    () => sortRows(filterAssets(assets.data ?? [], query, show === 'Listed'), sort),
     [assets.data, query, show, sort],
   )
 
@@ -74,29 +78,11 @@ export function AssetsPage() {
         ) : (
           <div className="table-scroll">
             <table className="data-table asset-table">
-              <thead>
-                <tr>
-                  {COLUMNS.map((column) => (
-                    <th
-                      scope="col"
-                      key={column.key}
-                      aria-sort={sort.key === column.key ? sort.direction : undefined}
-                      className={column.numeric ? undefined : 'text-cell'}
-                    >
-                      <button
-                        type="button"
-                        className="sort-button"
-                        onClick={() => setSort((current) => nextSort(current, column.key))}
-                      >
-                        {column.label}
-                        <span aria-hidden="true" className="sort-mark">
-                          {sort.key === column.key ? (sort.direction === 'ascending' ? '↑' : '↓') : ''}
-                        </span>
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
+              <SortHeader
+                columns={COLUMNS}
+                sort={sort}
+                onSort={(key) => setSort((current) => nextSort(current, key, ASSET_TEXT_KEYS))}
+              />
               <tbody>
                 {rows.map((asset) => (
                   <AssetRow key={asset.symbol} asset={asset} onOpen={() => navigate(assetUrl(asset.symbol))} />

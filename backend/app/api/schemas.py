@@ -79,3 +79,32 @@ class PriceBin(BaseModel):
     low: float
     high: float
     traded_value: float
+
+
+class IndexSummary(BaseModel):
+    name: str
+    group: str
+    date: dt.date
+    close: float
+    day_change: float | None
+    month_return: float | None
+    ytd_return: float | None
+    year_return: float | None
+
+
+class IndexPoint(BaseModel):
+    date: dt.date
+    close: float
+
+
+class IndexHistory(BaseModel):
+    name: str
+    points: list[IndexPoint]
+
+
+class IndexPerformance(BaseModel):
+    name: str
+    group: str
+    start_date: dt.date
+    end_date: dt.date
+    pct_change: float | None

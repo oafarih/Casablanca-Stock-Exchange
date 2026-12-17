@@ -10,6 +10,12 @@ export type ChartPoint = {
   average: number | null
 }
 
+export type SeriesPoint = { date: string } & Record<string, number | string | null>
+
+export type DatedClose = { date: string; close: number }
+
+export const REBASE_LEVEL = 100
+
 const DAY_MS = 86_400_000
 const RANGE_DAYS: Record<Exclude<RangeKey, 'YTD' | 'All'>, number> = {
   '1M': 30,
@@ -59,4 +65,25 @@ export function buildSeries<F extends string>(
 export function stepDay(days: readonly string[], current: string, direction: -1 | 1): string | null {
   if (direction === 1) return days.find((day) => day > current) ?? null
   return days.findLast((day) => day < current) ?? null
+}
+
+export function rebase(
+  histories: readonly { key: string; points: readonly DatedClose[] }[],
+  start: string | null,
+): SeriesPoint[] {
+  const rows = new Map<string, SeriesPoint>()
+  for (const history of histories) {
+    const points = history.points.filter((point) => start === null || point.date >= start)
+    const base = points[0]?.close
+    if (!base) continue
+    for (const point of points) {
+      const row: SeriesPoint = rows.get(point.date) ?? { date: point.date }
+      row[history.key] = (point.close / base) * REBASE_LEVEL
+      rows.set(point.date, row)
+    }
+  }
+  const keys = histories.map((history) => history.key)
+  return [...rows.values()]
+    .sort((left, right) => left.date.localeCompare(right.date))
+    .map((row) => Object.fromEntries([['date', row.date], ...keys.map((key) => [key, row[key] ?? null])]) as SeriesPoint)
 }

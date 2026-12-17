@@ -76,6 +76,32 @@ export type PriceBin = {
   traded_value: number
 }
 
+export type IndexGroup = 'broad' | 'sector'
+
+export type IndexSummary = {
+  name: string
+  group: IndexGroup
+  date: string
+  close: number
+  day_change: number | null
+  month_return: number | null
+  ytd_return: number | null
+  year_return: number | null
+}
+
+export type IndexHistory = {
+  name: string
+  points: { date: string; close: number }[]
+}
+
+export type IndexPerformance = {
+  name: string
+  group: IndexGroup
+  start_date: string
+  end_date: string
+  pct_change: number | null
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -85,9 +111,11 @@ export class ApiError extends Error {
   }
 }
 
-function withQuery(path: string, params: Record<string, string | null>): string {
+function withQuery(path: string, params: Record<string, string | readonly string[] | null>): string {
   const query = new URLSearchParams(
-    Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== null),
+    Object.entries(params).flatMap(([key, value]) =>
+      value === null ? [] : typeof value === 'string' ? [[key, value]] : value.map((item) => [key, item]),
+    ),
   ).toString()
   return query === '' ? path : `${path}?${query}`
 }
@@ -130,4 +158,16 @@ export function fetchAssetTrades(symbol: string, day: string | null, signal?: Ab
 
 export function fetchVolumeProfile(symbol: string, start: string | null, signal?: AbortSignal): Promise<PriceBin[]> {
   return getJson<PriceBin[]>(withQuery(assetPath(symbol, '/volume-profile'), { start }), signal)
+}
+
+export function fetchIndices(signal?: AbortSignal): Promise<IndexSummary[]> {
+  return getJson<IndexSummary[]>('/indices', signal)
+}
+
+export function fetchIndexHistory(names: readonly string[], signal?: AbortSignal): Promise<IndexHistory[]> {
+  return getJson<IndexHistory[]>(withQuery('/indices/history', { names }), signal)
+}
+
+export function fetchIndexPerformance(start: string | null, signal?: AbortSignal): Promise<IndexPerformance[]> {
+  return getJson<IndexPerformance[]>(withQuery('/indices/performance', { start }), signal)
 }

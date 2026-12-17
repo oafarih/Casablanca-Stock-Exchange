@@ -2,7 +2,7 @@
 
 Python backend that collects and normalizes market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's site, extracted into PostgreSQL along with scraped boursenews.ma news articles and a derived, normalized market table.
 
-> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list and a page per asset. Next: more pages (indices, news), then the fundamentals pipeline with its labeling page.
+> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list, a page per asset, and the indices. Next: the news page, then the fundamentals pipeline with its labeling page.
 
 ---
 
@@ -220,6 +220,10 @@ and calculations themselves live in `backend/app/services/`, so they can be test
 | `GET /api/assets/{symbol}/trades?day=` | the day's trades from `market_orders` (market, price, quantity, value, contracts); without `day`, the latest day that has any |
 | `GET /api/assets/{symbol}/volume-profile?start=&end=&bins=` | traded value summed into `bins` (default 20) equal price bands between the lowest and highest traded price in the range |
 
+| `GET /api/indices` | every index in `bulletin_index` (broad first, then sectors, in `constants.py` order) with its latest close and its change over the last day, 1 month, year to date and 1 year (%) |
+| `GET /api/indices/history?names=&names=&start=&end=` | the daily closes of 1 to 10 indices, one list per name |
+| `GET /api/indices/performance?start=&end=` | every index's change (%) over the range, from the last close on or before `start` (or the first close in the range) to the last close in it |
+
 Every `/api/assets/{symbol}...` route returns 404 for a symbol that isn't in `market_daily`.
 
 To run it on the host instead of in Docker, from `backend/`:
@@ -253,7 +257,7 @@ Layout:
 
 - `src/api.ts` — typed fetch helpers, one per API route.
 - `src/App.tsx` — the header and the routes (`react-router`): `/` overview, `/assets` asset list,
-  `/assets/:symbol` asset detail.
+  `/assets/:symbol` asset detail, `/indices` indices, `/indices/:name` one index.
 - `src/pages/` — one component per page.
   - `Overview.tsx` has the stat tiles (MASI, market capitalization, daily volume, each with its
     change from the previous trading day), one row of filters (range 1M/3M/6M/1Y/YTD/All and
@@ -264,13 +268,22 @@ Layout:
   - `AssetDetail.tsx` has the asset's stat tiles (close, market cap, traded value), the same
     filters, the close price and traded value charts, traded value by price band for the selected
     range, and the trades of one day (latest by default, with previous/next and a date picker).
+  - `Indices.tsx` has a range filter, a chart comparing up to five indices rebased to 100 at the
+    start of the range (MASI, MASI 20 and Mid and Small Cap by default), the sector indices ranked
+    by their change over the range with MASI's change as a dashed line, and a sortable table of
+    every index (close, day, 1 month, YTD, 1 year) that can show all, broad or sector indices.
+  - `IndexDetail.tsx` has the index's close, its 1 month, YTD and 1 year returns and its close
+    chart with the range filter.
 - `src/components/` — `StatCard`, `ChipGroup` (the filter buttons), `PctChange` (arrow and
   percentage), `TimeSeriesChart` (legend, hover tooltip, and a "Show table" view of the plotted
-  values), `VolumeProfileChart` (horizontal bars, the band holding the latest close highlighted)
-  and `TradesPanel`.
+  values, or several series with a baseline and extra controls), `VolumeProfileChart`
+  (horizontal bars, the band holding the latest close highlighted), `PerformanceChart` (ranked
+  bars around zero), `SortHeader` (sortable table headers) and `TradesPanel`.
 - `src/series.ts` — range cut-off, moving average and chart series, computed in the browser from
   the daily rows, so changing a filter doesn't refetch them (only the price-band chart refetches,
-  since it's summed in SQL). `src/assetList.ts` filters and sorts the asset list.
+  since it's summed in SQL), plus rebasing indices to 100. `src/table.ts` sorts tables,
+  `src/assetList.ts` filters the asset list, and `src/indices.ts` holds the short sector index
+  names and the compared-index color slots.
 - `src/format.ts` — dates, MAD amounts, percentages and axis ticks.
 - `src/theme.ts` and `src/styles.css` — colors and layout. The chart colors were checked for
   contrast and color-blind separation against the dark panel.

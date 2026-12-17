@@ -1,6 +1,8 @@
 import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router'
 import { AssetDetailPage } from './pages/AssetDetail.tsx'
 import { AssetsPage } from './pages/Assets.tsx'
+import { IndexDetailPage } from './pages/IndexDetail.tsx'
+import { IndicesPage } from './pages/Indices.tsx'
 import { OverviewPage } from './pages/Overview.tsx'
 
 export default function App() {
@@ -18,6 +20,9 @@ export default function App() {
             <NavLink to="/assets" className="nav-link">
               Assets
             </NavLink>
+            <NavLink to="/indices" className="nav-link">
+              Indices
+            </NavLink>
           </nav>
         </header>
         <main className="app-main">
@@ -25,6 +30,8 @@ export default function App() {
             <Route path="/" element={<OverviewPage />} />
             <Route path="/assets" element={<AssetsPage />} />
             <Route path="/assets/:symbol" element={<AssetDetailPage />} />
+            <Route path="/indices" element={<IndicesPage />} />
+            <Route path="/indices/:name" element={<IndexDetailPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

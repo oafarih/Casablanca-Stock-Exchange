@@ -462,3 +462,82 @@ a {
 th[aria-sort] .sort-button {
   color: var(--text-primary);
 }
+
+.chart-note {
+  font-size: 0.875rem;
+  margin-top: -0.5rem;
+}
+
+.dash-key {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed var(--text-secondary);
+}
+
+.compare-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.compare-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+}
+
+.remove-button {
+  font: inherit;
+  line-height: 1;
+  color: var(--text-secondary);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  padding: 0.125rem 0.375rem;
+  cursor: pointer;
+}
+
+.remove-button:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.select-input {
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 0.25rem 0.5rem;
+  max-width: 20rem;
+}
+
+.remove-button:focus-visible,
+.select-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.returns-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  margin-top: 0.5rem;
+}
+
+.returns-grid div {
+  display: flex;
+  flex-direction: column;
+}
+
+.returns-grid strong {
+  font-size: 1.125rem;
+  font-weight: 600;
+}

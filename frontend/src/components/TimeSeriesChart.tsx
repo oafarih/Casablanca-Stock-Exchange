@@ -1,20 +1,22 @@
 import { useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   Area,
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
-import type { ChartPoint } from '../series.ts'
+import type { SeriesPoint } from '../series.ts'
 import { axisScale, formatAxisDate, formatDate, formatShortDate } from '../format.ts'
 import { AXIS, GRID, SURFACE, TEXT_SECONDARY } from '../theme.ts'
 
 export type Series = {
-  key: 'value' | 'average'
+  key: string
   name: string
   color: string
   area?: boolean
@@ -22,38 +24,48 @@ export type Series = {
 
 type Props = {
   title: string
-  points: ChartPoint[]
+  points: readonly SeriesPoint[]
   series: Series[]
   formatValue: (value: number) => string
   compactAxis: boolean
+  baseline?: number
+  controls?: ReactNode
+}
+
+function numberAt(point: SeriesPoint, key: string): number | null {
+  const value = point[key]
+  return typeof value === 'number' ? value : null
 }
 
 const HEIGHT = 300
 const SHORT_SPAN_POINTS = 90
 const TICK_STYLE = { fill: TEXT_SECONDARY, fontSize: 12 }
 
-export function TimeSeriesChart({ title, points, series, formatValue, compactAxis }: Props) {
+export function TimeSeriesChart({ title, points, series, formatValue, compactAxis, baseline, controls }: Props) {
   const [showTable, setShowTable] = useState(false)
   const scale = useMemo(() => {
     const values = points.flatMap((point) =>
-      series.map((item) => point[item.key]).filter((value): value is number => value !== null),
+      series.map((item) => numberAt(point, item.key)).filter((value): value is number => value !== null),
     )
-    return values.length === 0 ? null : axisScale(Math.min(...values), Math.max(...values), compactAxis)
-  }, [points, series, compactAxis])
+    if (values.length === 0) return null
+    if (baseline !== undefined) values.push(baseline)
+    return axisScale(Math.min(...values), Math.max(...values), compactAxis)
+  }, [points, series, compactAxis, baseline])
   const dateTick = points.length <= SHORT_SPAN_POINTS ? formatShortDate : formatAxisDate
 
   return (
     <section className="panel chart-card" aria-label={title}>
       <header className="chart-header">
         <h2 className="chart-title">{title}</h2>
-        {series.length > 1 && <Legend series={series} />}
+        {series.length > 1 && controls === undefined && <Legend series={series} />}
       </header>
+      {controls}
       {scale === null ? (
         <p className="muted chart-empty">No data in this range.</p>
       ) : (
         <div className="chart-body" style={{ height: HEIGHT }}>
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+            <ComposedChart data={[...points]} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
               <CartesianGrid vertical={false} stroke={GRID} />
               <XAxis
                 dataKey="date"
@@ -72,6 +84,7 @@ export function TimeSeriesChart({ title, points, series, formatValue, compactAxi
                 tickLine={false}
                 width={56}
               />
+              {baseline !== undefined && <ReferenceLine y={baseline} stroke={AXIS} strokeDasharray="4 4" />}
               <Tooltip
                 cursor={{ stroke: AXIS, strokeWidth: 1 }}
                 isAnimationActive={false}
@@ -79,7 +92,7 @@ export function TimeSeriesChart({ title, points, series, formatValue, compactAxi
                   active && payload && payload.length > 0 ? (
                     <ChartTooltip
                       date={String(label)}
-                      point={payload[0].payload as ChartPoint}
+                      point={payload[0].payload as SeriesPoint}
                       series={series}
                       formatValue={formatValue}
                     />
@@ -111,6 +124,7 @@ export function TimeSeriesChart({ title, points, series, formatValue, compactAxi
                     stroke={item.color}
                     strokeWidth={2}
                     dot={false}
+                    connectNulls
                     activeDot={{ r: 4, stroke: SURFACE, strokeWidth: 2 }}
                     isAnimationActive={false}
                   />
@@ -148,7 +162,7 @@ function Legend({ series }: { series: Series[] }) {
 
 type TooltipProps = {
   date: string
-  point: ChartPoint
+  point: SeriesPoint
   series: Series[]
   formatValue: (value: number) => string
 }
@@ -158,7 +172,7 @@ function ChartTooltip({ date, point, series, formatValue }: TooltipProps) {
     <div className="tooltip">
       <div className="tooltip-date">{formatDate(date)}</div>
       {series.map((item) => {
-        const value = point[item.key]
+        const value = numberAt(point, item.key)
         if (value === null) return null
         return (
           <div className="tooltip-row" key={item.key}>
@@ -172,7 +186,11 @@ function ChartTooltip({ date, point, series, formatValue }: TooltipProps) {
   )
 }
 
-function DataTable({ points, series, formatValue }: Omit<TooltipProps, 'date' | 'point'> & { points: ChartPoint[] }) {
+function DataTable({
+  points,
+  series,
+  formatValue,
+}: Omit<TooltipProps, 'date' | 'point'> & { points: readonly SeriesPoint[] }) {
   return (
     <div className="table-wrap">
       <table className="data-table">
@@ -191,7 +209,7 @@ function DataTable({ points, series, formatValue }: Omit<TooltipProps, 'date' | 
             <tr key={point.date}>
               <td>{formatDate(point.date)}</td>
               {series.map((item) => {
-                const value = point[item.key]
+                const value = numberAt(point, item.key)
                 return <td key={item.key}>{value === null ? '' : formatValue(value)}</td>
               })}
             </tr>

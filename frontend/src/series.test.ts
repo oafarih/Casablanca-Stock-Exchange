@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MarketDay } from './api.ts'
-import { buildSeries, movingAverage, rangeStart, stepDay } from './series.ts'
+import { buildSeries, movingAverage, rangeStart, rebase, stepDay } from './series.ts'
 
 const day = (date: string, masi: number | null, market_cap: number | null): MarketDay => ({
   date,
@@ -70,5 +70,35 @@ describe('stepDay', () => {
   it('returns null past either end', () => {
     expect(stepDay(days, '2026-01-07', 1)).toBeNull()
     expect(stepDay(days, '2026-01-02', -1)).toBeNull()
+  })
+})
+
+describe('rebase', () => {
+  it('starts every series at 100 on its first day in the range', () => {
+    const rows = rebase(
+      [
+        { key: 'a', points: [{ date: '2026-01-01', close: 50 }, { date: '2026-01-02', close: 55 }, { date: '2026-01-05', close: 60 }] },
+        { key: 'b', points: [{ date: '2026-01-02', close: 200 }, { date: '2026-01-05', close: 150 }] },
+      ],
+      '2026-01-02',
+    )
+    expect(rows).toEqual([
+      { date: '2026-01-02', a: 100, b: 100 },
+      { date: '2026-01-05', a: (60 / 55) * 100, b: 75 },
+    ])
+  })
+
+  it('leaves a gap where a series has no close', () => {
+    const rows = rebase(
+      [
+        { key: 'a', points: [{ date: '2026-01-01', close: 10 }] },
+        { key: 'b', points: [{ date: '2026-01-02', close: 20 }] },
+      ],
+      null,
+    )
+    expect(rows).toEqual([
+      { date: '2026-01-01', a: 100, b: null },
+      { date: '2026-01-02', a: null, b: 100 },
+    ])
   })
 })

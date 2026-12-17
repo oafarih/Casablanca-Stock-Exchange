@@ -28,8 +28,8 @@ pipeline script to Postgres; step 5 moved raw PDFs from object storage to `data/
 Dagster with `backend/app/worker.py`, deleting the object storage (Silo buckets, boto3), Dagster
 and the one-time import; step 6 added the FastAPI read API (`backend/app/api/`,
 `backend/app/services/`) and the React frontend (`frontend/`) with its first page, the market
-overview, then the asset list and asset detail pages. Next: more pages one at a time (indices,
-news), each with its API routes, then the fundamentals pipeline with its labeling page. At the very end, remove every one-time script and all old code
+overview, then the asset list and asset detail pages, then the indices pages. Next: the news
+page with its API routes, then the fundamentals pipeline with its labeling page. At the very end, remove every one-time script and all old code
 (including `web/`) from the repo.
 
 Scripts touch the database only through `backend/app/db/ops.py`'s helpers (`read_frame`,
@@ -150,7 +150,9 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    `httpx2` dev dependency) through the `client` fixture in `tests/api/conftest.py`, which sets
    `app.dependency_overrides[get_db_engine] = lambda: pg_engine`.
    Current routes: `/api/health`, `/api/market/overview`, `/api/market/daily`, `/api/assets`,
-   `/api/assets/{symbol}` and its `/daily`, `/trades` and `/volume-profile`. Assets are keyed by
+   `/api/assets/{symbol}` and its `/daily`, `/trades` and `/volume-profile`, `/api/indices`,
+   `/api/indices/history?names=...` and `/api/indices/performance`. Indices are split into
+   `BROAD_INDEXES` and `SECTOR_INDEXES` in `constants.py` (`INDEXES` is both). Assets are keyed by
    `market_daily.symbol` (rows without one are left out); `market_orders` has no symbol, so trades
    are matched through the asset names `market_daily` has for that symbol. Percent fields
    (`pct_change`, `market_weight`) are returned as percentages, not fractions.
@@ -162,10 +164,11 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    like the asset page, remount with a `key` instead), `src/pages/` one component per page,
    `src/components/` shared pieces
    (`TimeSeriesChart` has the legend, tooltip and "Show table" view), and pure helpers in
-   `src/series.ts`/`src/format.ts` with `*.test.ts` beside them. Range and moving-average filters
-   are computed client-side from `/api/market/daily`. Chart colors live in `src/theme.ts`; the
-   accent `#338ced` and context gray `#5d6a85` were validated against the `#111b2e` panel. Same
-   no-comments rule as the backend.
+   `src/series.ts`/`src/format.ts`/`src/table.ts`/`src/indices.ts` with `*.test.ts` beside them.
+   Range and moving-average filters are computed client-side from the daily rows. Chart colors live
+   in `src/theme.ts`; the accent `#338ced`, context gray `#5d6a85` and the five `CATEGORICAL`
+   series colors (fixed order, each compared index keeps its slot when another is removed) were
+   validated against the `#111b2e` panel. Same no-comments rule as the backend.
 7. **`web/`** — the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots the
    pipeline no longer produces (its sync script was deleted with object storage), so it's stale
    and kept only as a reference for porting its `app/analytics/` into the FastAPI backend and its
