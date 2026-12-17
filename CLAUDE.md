@@ -187,7 +187,7 @@ needs its `constants.py` entry *and* an `assets` table row (symbol, sector), the
 `ingested_reports` keys from that date on and extracts those PDFs again) and `process_market`.
 `backend/app/db/fix_listings_2026_12.py` is a one-time script that did this for the November 2026
 IPOs (JET ENERGY `NRJ`, LAPROPHAN `LPH`), the upcoming WATEC (`WTC`) and LABEL VIE becoming
-LABEL VIE GROUPE (it keeps its symbol, and its history is renamed in place); it goes in the final
+LABEL VIE GROUPE (symbol LBV becomes LBG, and its history is renamed in place); it goes in the final
 cleanup.
 
 Every script under `backend/app/scrape`, `backend/app/extract`, and `backend/app/transform` also defines its own

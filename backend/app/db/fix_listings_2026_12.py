@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import Connection, or_, select, update
+from sqlalchemy import Connection, and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.constants import ASSETS, ISIN_CHANGE, NAME_CHANGE
@@ -18,6 +18,7 @@ NEW_LISTINGS = {
 COPIED_COLUMNS = ("type", "exchange", "sector", "sector_abbreviation")
 OLD_ISIN = "MA0000011801"
 OLD_NAME = "LABEL VIE"
+NEW_SYMBOL = "LBG"
 REDO_FROM = date(2026, 11, 16)
 
 
@@ -41,9 +42,13 @@ def add_listings(conn: Connection) -> list[str]:
 def rename_label_vie(conn: Connection) -> dict[str, int]:
     new_name = NAME_CHANGE[OLD_NAME]
     new_isin = ISIN_CHANGE[OLD_ISIN]
-    assets = conn.execute(update(Asset).where(Asset.asset == OLD_NAME).values(asset=new_name)).rowcount
+    assets = conn.execute(
+        update(Asset)
+        .where(or_(Asset.asset == OLD_NAME, and_(Asset.asset == new_name, Asset.symbol != NEW_SYMBOL)))
+        .values(asset=new_name, symbol=NEW_SYMBOL)
+    ).rowcount
     if conn.execute(select(Asset.symbol).where(Asset.asset == new_name)).first() is None:
-        raise LookupError(f"{OLD_NAME} is missing from the assets table, so {new_name} has no symbol")
+        raise LookupError(f"{OLD_NAME} is missing from the assets table, so {new_name} has no row to rename")
     prices = conn.execute(
         update(BulletinPrice)
         .where(or_(BulletinPrice.asset == OLD_NAME, BulletinPrice.isin == OLD_ISIN))

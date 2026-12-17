@@ -67,7 +67,9 @@ def test_rename_label_vie_moves_its_history_to_the_new_name_and_isin(pg_engine):
 
     assert counts == {"assets": 1, "bulletin_prices": 1, "bulletin_transactions": 1}
     assert again == {"assets": 0, "bulletin_prices": 0, "bulletin_transactions": 0}
-    assert _assets(pg_engine)["LBV"][0] == "LABEL VIE GROUPE"
+    assets = _assets(pg_engine)
+    assert "LBV" not in assets
+    assert assets["LBG"][0] == "LABEL VIE GROUPE"
     with pg_engine.connect() as conn:
         prices = conn.execute(select(BulletinPrice.isin, BulletinPrice.asset).order_by(BulletinPrice.close)).all()
         transaction = conn.execute(select(BulletinTransaction.asset)).scalar_one()
@@ -94,3 +96,15 @@ def test_main_fixes_the_tables_then_extracts_again_and_normalizes(pg_engine, mon
     assert fix_module.main() == 17
     assert calls == [REDO_FROM, "process_market"]
     assert "NRJ" in _assets(pg_engine)
+
+
+@pytest.mark.postgres
+def test_rename_label_vie_also_fixes_a_row_renamed_under_the_old_symbol(pg_engine):
+    renamed_earlier = {**REFERENCES[3], "asset": "LABEL VIE GROUPE"}
+    _seed(pg_engine, [*REFERENCES[:3], renamed_earlier])
+
+    with pg_engine.begin() as conn:
+        counts = rename_label_vie(conn)
+
+    assert counts["assets"] == 1
+    assert _assets(pg_engine)["LBG"] == ("LABEL VIE GROUPE", "DIS", "Stock")
