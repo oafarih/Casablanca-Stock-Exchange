@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import type { MarketDay } from './api.ts'
+import { buildSeries, movingAverage, rangeStart } from './series.ts'
+
+const day = (date: string, masi: number | null, market_cap: number | null): MarketDay => ({
+  date,
+  masi,
+  market_cap,
+  volume: null,
+})
+
+describe('rangeStart', () => {
+  it('returns null for All', () => {
+    expect(rangeStart('2026-12-17', 'All')).toBeNull()
+  })
+
+  it('starts on the first of January for YTD', () => {
+    expect(rangeStart('2026-12-17', 'YTD')).toBe('2026-01-01')
+  })
+
+  it('counts calendar days back from the last date', () => {
+    expect(rangeStart('2026-12-17', '1M')).toBe('2026-11-17')
+    expect(rangeStart('2026-03-01', '1Y')).toBe('2025-03-01')
+  })
+})
+
+describe('movingAverage', () => {
+  it('averages over what is available until the window fills', () => {
+    expect(movingAverage([2, 4, 6, 8], 3)).toEqual([2, 3, 4, 6])
+  })
+
+  it('returns an empty list for no values', () => {
+    expect(movingAverage([], 5)).toEqual([])
+  })
+})
+
+describe('buildSeries', () => {
+  const rows = [
+    day('2026-01-02', 10, null),
+    day('2026-01-05', 20, 100),
+    day('2026-01-06', null, 200),
+    day('2026-01-07', 40, 300),
+  ]
+
+  it('skips days without a value and averages before cutting the range', () => {
+    expect(buildSeries(rows, 'masi', 2, '2026-01-05')).toEqual([
+      { date: '2026-01-05', value: 20, average: 15 },
+      { date: '2026-01-07', value: 40, average: 30 },
+    ])
+  })
+
+  it('leaves the average empty without a window', () => {
+    expect(buildSeries(rows, 'market_cap', null, null)).toEqual([
+      { date: '2026-01-05', value: 100, average: null },
+      { date: '2026-01-06', value: 200, average: null },
+      { date: '2026-01-07', value: 300, average: null },
+    ])
+  })
+})

@@ -26,8 +26,10 @@ Done: step 1 moved `src` → `backend/app/` and `tests/` → `backend/tests/`; s
 (`db` compose service, SQLAlchemy models, Alembic) and a one-time DuckDB import; step 3 moved every
 pipeline script to Postgres; step 5 moved raw PDFs from object storage to `data/raw/` and replaced
 Dagster with `backend/app/worker.py`, deleting the object storage (Silo buckets, boto3), Dagster
-and the one-time import. Next: the FastAPI read API, the fundamentals pipeline with its labeling
-page, and the React frontend. At the very end, remove every one-time script and all old code
+and the one-time import; step 6 added the FastAPI read API (`backend/app/api/`,
+`backend/app/services/`) and the React frontend (`frontend/`) with its first page, the market
+overview. Next: more pages one at a time (asset detail, indices, news), each with its API routes,
+then the fundamentals pipeline with its labeling page. At the very end, remove every one-time script and all old code
 (including `web/`) from the repo.
 
 Scripts touch the database only through `backend/app/db/ops.py`'s helpers (`read_frame`,
@@ -47,7 +49,7 @@ service). `pytest-socket` allows only `127.0.0.1`/`localhost` and unix sockets.
 ```bash
 cd backend                    # all backend commands run from here; .env, data/ and logs/ stay at the repo root
 uv sync                       # install deps from pyproject.toml / uv.lock (Python >=3.12)
-docker compose up -d --build  # (from the repo root) bring up Postgres and the worker
+docker compose up -d --build  # (from the repo root) bring up Postgres, the worker, the API (:8000) and the frontend (:3000)
 uv run pytest                 # run the test suite (mocked HTTP; Postgres tests need TEST_DATABASE_URL)
 uv run alembic upgrade head   # create/upgrade the Postgres tables (needs DATABASE_URL in .env)
 uv run ruff check .           # lint
@@ -64,15 +66,16 @@ This codebase also has no comments or docstrings: don't add explanatory `#` comm
 the only comments that belong in this codebase are linter directives such as `# noqa: E402` —
 and don't add docstrings, module-level or on any function/method, however short.
 
-`backend/tests/` mirrors `backend/app/` (`tests/db/`, `tests/extract/`, `tests/scrape/`,
-`tests/transform/`, plus `tests/test_constants.py`, `tests/test_log.py`, `tests/test_worker.py`).
+`backend/tests/` mirrors `backend/app/` (`tests/api/`, `tests/db/`, `tests/extract/`, `tests/scrape/`,
+`tests/services/`, `tests/transform/`, plus `tests/test_constants.py`, `tests/test_log.py`, `tests/test_worker.py`).
 Anything that reads or writes a table runs against a real Postgres through `pg_engine` (no
 database mocking); anything that reads or writes raw files uses pytest's `tmp_path`, passed in as
 the `raw_path`/`reports_path` argument. HTTP is mocked with `responses` — never a real endpoint or
 network call. Transform tests build small synthetic DataFrames by hand and call the
 `ProcessMarket` methods directly (via `__new__`, bypassing `__init__`'s database load). CI
-(`.github/workflows/ci.yml`) runs lint + tests on push/PR to `main` and `restructure`, with a
-`postgres:17` service, no docker-compose and no real credentials.
+(`.github/workflows/ci.yml`) runs backend lint + tests on push/PR to `main` and `restructure`, with a
+`postgres:17` service, no docker-compose and no real credentials, plus a `frontend` job
+(`npm ci`, `npm run lint`, `npm test`, `npm run build`).
 
 ### Pipeline scripts (run as modules from `backend/`, not files)
 
@@ -136,7 +139,25 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    news and never kills the worker. `monthly_job()` runs `scrape_holidays`. Missed runs aren't
    replayed; the next run catches up because each step picks up whatever is pending.
    `python -m app.worker daily|monthly` runs one job immediately and exits.
-5. **`web/`** — the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots the
+5. **`backend/app/api/` + `backend/app/services/`** — the read-only FastAPI app
+   (`uvicorn app.api.main:app`). Routes sit in `api/routes/<area>.py` under the `/api` prefix,
+   return Pydantic models from `api/schemas.py`, and take the engine via
+   `Annotated[Engine, Depends(get_db_engine)]` (`api/deps.py`, an `lru_cache`d `get_engine()`).
+   Routes stay thin: queries and calculations go in `services/<area>.py` as plain functions taking
+   an `Engine`, aggregating in SQL where possible. Tests: `tests/services/` call the service
+   functions against `pg_engine`; `tests/api/` use `fastapi.testclient.TestClient` (needs the
+   `httpx2` dev dependency) with `app.dependency_overrides[get_db_engine] = lambda: pg_engine`.
+   Current routes: `/api/health`, `/api/market/overview`, `/api/market/daily`.
+6. **`frontend/`** — React 19 + TypeScript + Vite 8, charts with Recharts, linted by oxlint,
+   tested by vitest. It only talks to `/api/...` (nginx proxy in Docker, Vite proxy to
+   `API_URL`/`localhost:8000` in dev). `src/api.ts` holds typed fetchers, `src/useApi.ts` a small
+   fetch hook, `src/pages/` one component per page, `src/components/` shared pieces
+   (`TimeSeriesChart` has the legend, tooltip and "Show table" view), and pure helpers in
+   `src/series.ts`/`src/format.ts` with `*.test.ts` beside them. Range and moving-average filters
+   are computed client-side from `/api/market/daily`. Chart colors live in `src/theme.ts`; the
+   accent `#338ced` and context gray `#5d6a85` were validated against the `#111b2e` panel. Same
+   no-comments rule as the backend.
+7. **`web/`** — the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots the
    pipeline no longer produces (its sync script was deleted with object storage), so it's stale
    and kept only as a reference for porting its `app/analytics/` into the FastAPI backend and its
    pages into the React frontend, then it gets deleted. It has its own `requirements.txt`/virtualenv,
@@ -170,7 +191,10 @@ truth for prices); Postgres data lives in the `pgdata` named volume. A fresh clo
 `.env` (`POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`) and
 `docker compose up -d --build` before any script will run.
 
-`docker-compose.yml` has two services: `db` (`postgres:17`, port 5432, healthcheck) and `worker`
+`docker-compose.yml` has four services: `db` (`postgres:17`, port 5432, healthcheck), `api`
+(same image as the worker, `uvicorn` on port 8000, its own `DATABASE_URL` to `db:5432`),
+`frontend` (`frontend/Dockerfile`: Node build, then nginx on port 3000 proxying `/api/` to
+`api:8000`) and `worker`
 (built from `backend/Dockerfile` — `python:3.12-slim` + `uv sync --no-dev`, repo root as build
 context, `WORKDIR /app/backend`, so `ROOT_PATH` resolves to `/app`). The worker waits for `db` to
 be healthy, runs `alembic upgrade head`, then `python -m app.worker`. It gets its own

@@ -2,7 +2,7 @@
 
 Python backend that collects and normalizes market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's site, extracted into PostgreSQL along with scraped boursenews.ma news articles and a derived, normalized market table.
 
-> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, and a small scheduler worker runs the pipeline (object storage and Dagster are gone). Next: the FastAPI read API, the fundamentals pipeline with its labeling page, and the React frontend.
+> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend whose first page, the market overview, is live. Next: more pages (asset detail, indices, news), then the fundamentals pipeline with its labeling page.
 
 ---
 
@@ -29,6 +29,12 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   │   ├── constants.py            # domain data shared across every stage, plus RAW_PATH
 │   │   ├── log.py                  # @logged decorator (loguru), see "Logging"
 │   │   ├── worker.py               # scheduler that runs the pipeline, see "Worker"
+│   │   ├── api/
+│   │   │   ├── main.py                # FastAPI app, routes under /api, see "API"
+│   │   │   ├── deps.py                # shared engine dependency
+│   │   │   ├── schemas.py             # Pydantic response models
+│   │   │   └── routes/                # one module per area (market, ...)
+│   │   ├── services/                  # queries and calculations the routes call
 │   │   ├── db/
 │   │   │   ├── models.py              # SQLAlchemy models, see "Database"
 │   │   │   ├── session.py             # engine from DATABASE_URL
@@ -43,13 +49,14 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   │       └── process_market.py      # ProcessMarket — normalized OHLCV -> market_daily/market_orders
 │   ├── migrations/         # Alembic migrations (alembic.ini next to it)
 │   ├── tests/              # mirrors app/, mocked HTTP, real Postgres — see "Database"
-│   ├── Dockerfile          # image for the worker (build context is the repo root)
+│   ├── Dockerfile          # image for the worker and the API (build context is the repo root)
 │   └── pyproject.toml      # backend dependencies and project metadata, managed with uv
-├── web/                # old Reflex dashboard, stale, to be replaced by the React frontend
+├── frontend/           # React + TypeScript + Vite app, see "Frontend"
+├── web/                # old Reflex dashboard, stale, to be deleted at the end of the restructure
 ├── .github/workflows/  # CI: backend lint + tests on push/PR to main and restructure
 ├── .env                # local secrets/config, gitignored — see .env.example
 ├── .env.example        # template for .env, committed
-├── docker-compose.yml  # Postgres + the worker
+├── docker-compose.yml  # Postgres, the worker, the API and the frontend
 ├── .dockerignore       # keeps .venv/data/tests/etc out of the Docker build context
 ├── CLAUDE.md           # guidance for Claude Code sessions working in this repo
 └── README.md           # this file
@@ -64,6 +71,8 @@ All backend commands below run from `backend/` (`cd backend && uv sync`). `.env`
 - `backend/app/extract/` — parses those PDFs with `pdfplumber` into the `bulletin_*` tables, idempotently (tracks what it's already ingested in `ingested_reports`).
 - `backend/app/transform/` — `ProcessMarket` reads the bulletin tables and `assets`, produces cleaned/joined DataFrames, and replaces `market_daily` and `market_orders` with the result.
 - `backend/app/worker.py` — runs the scripts on a schedule. See "Worker" below.
+- `backend/app/api/` and `backend/app/services/` — the read API the frontend calls. See "API" below.
+- `frontend/` — the website. See "Frontend" below.
 
 Full architecture notes (why each stage is shaped the way it is) live in `CLAUDE.md`.
 
@@ -91,12 +100,16 @@ Then, from the repo root:
 docker compose up -d --build
 ```
 
-`--build` is needed the first time and after any code change, because the worker runs from a
-locally built image. This starts two containers:
+`--build` is needed the first time and after any code change, because the worker, the API and
+the frontend run from locally built images. This starts four containers:
 
 - **`db`** (container `cse-db`) — PostgreSQL, see "Database" below.
 - **`worker`** (container `cse-worker`) — upgrades the database to the latest migration, then
   runs the pipeline on a schedule. See "Worker" below.
+- **`api`** (container `cse-api`) — the FastAPI read API on **http://localhost:8000** (interactive
+  docs at http://localhost:8000/docs). See "API" below.
+- **`frontend`** (container `cse-frontend`) — the website on **http://localhost:3000**. See
+  "Frontend" below.
 
 ### Local data directory
 
@@ -186,6 +199,63 @@ Runs missed while the worker wasn't running (computer off, Docker stopped) aren'
 nothing is lost: the bulletin downloader looks back to the 20th of the previous month, extraction
 picks up every PDF not yet in `ingested_reports`, and the news scraper walks the newest listing
 pages, so the next run catches up.
+
+---
+
+## API
+
+`backend/app/api/` is a [FastAPI](https://fastapi.tiangolo.com) app that only reads from Postgres.
+Routes live in `api/routes/` (one module per area), return Pydantic models from `api/schemas.py`,
+and get the database engine through the `get_db_engine` dependency in `api/deps.py`. The queries
+and calculations themselves live in `backend/app/services/`, so they can be tested without HTTP.
+
+| Route | Returns |
+|---|---|
+| `GET /api/health` | `{"status": "ok"}` |
+| `GET /api/market/overview` | the latest bulletin date and, for MASI, total market capitalization and total daily volume, the latest value with its change from the previous trading day (404 before any data exists) |
+| `GET /api/market/daily?start=&end=` | one row per trading day: MASI close, total market capitalization and total volume in MAD (dates optional, `YYYY-MM-DD`) |
+
+To run it on the host instead of in Docker, from `backend/`:
+
+```bash
+uv run uvicorn app.api.main:app --reload    # http://localhost:8000, docs at /docs
+```
+
+API tests (`backend/tests/api/`) use FastAPI's `TestClient` with `get_db_engine` overridden to
+the test database.
+
+---
+
+## Frontend
+
+`frontend/` is a [React](https://react.dev) + TypeScript app built with [Vite](https://vite.dev),
+with charts drawn by [Recharts](https://recharts.org). It talks to the backend only through
+`/api/...`: in Docker, nginx serves the built app and forwards `/api/` to the `api` container; in
+development, Vite's dev server forwards it to `http://localhost:8000` (override with `API_URL`).
+
+```bash
+cd frontend
+npm install
+npm run dev       # http://localhost:5173, needs the API running (in Docker or on the host)
+npm run lint      # oxlint
+npm test          # vitest
+npm run build     # type-check and build into dist/
+```
+
+Layout:
+
+- `src/api.ts` — typed fetch helpers, one per API route.
+- `src/pages/` — one component per page. `Overview.tsx` has the stat tiles (MASI, market
+  capitalization, daily volume, each with its change from the previous trading day), one row of
+  filters (range 1M/3M/6M/1Y/YTD/All and moving-average window 5–100 days) and three charts: MASI,
+  market capitalization and daily volume, the last two with the daily value and its moving average.
+- `src/components/` — `StatCard`, `ChipGroup` (the filter buttons) and `TimeSeriesChart` (legend,
+  hover tooltip, and a "Show table" view of the plotted values).
+- `src/series.ts` — range cut-off, moving average and chart series, computed in the browser from
+  `/api/market/daily`, so changing a filter doesn't refetch anything.
+- `src/format.ts` — dates, MAD amounts, percentages and axis ticks.
+- `src/theme.ts` and `src/styles.css` — colors and layout. The chart colors were checked for
+  contrast and color-blind separation against the dark panel.
 
 ---
 
@@ -336,8 +406,8 @@ script has run once.
 
 `web/` is the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots that the
 pipeline stopped producing during the restructure, so its data no longer updates, and its sync
-script was removed along with object storage. It stays only as a reference for porting its
-analytics into the FastAPI backend and its pages into the React frontend, and will then be
+script was removed along with object storage. Its overview page has been ported to `frontend/`;
+it stays only as a reference for porting its remaining analytics and pages, and will then be
 deleted. It has its own `requirements.txt` and virtual environment: don't install its
 dependencies into `backend/.venv`.
 

@@ -19,12 +19,15 @@ dependencies = [
     "alembic>=1.16.5",
     "apscheduler>=3.11.3,<4",
     "tzdata>=2026.6",
+    "fastapi>=0.168.2",
+    "uvicorn[standard]>=0.58.0",
     "ipykernel>=7.3.0",
 ]
 
 [dependency-groups]
 dev = [
     "freezegun>=1.5.5",
+    "httpx2>=2.18.1",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
     "pytest-socket>=0.8.1",

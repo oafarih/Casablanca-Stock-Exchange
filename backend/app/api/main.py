@@ -1,0 +1,13 @@
+from fastapi import FastAPI
+
+from app.api.routes import market
+
+API_PREFIX = "/api"
+
+app = FastAPI(title="Casablanca Stock Exchange API")
+app.include_router(market.router, prefix=API_PREFIX)
+
+
+@app.get(f"{API_PREFIX}/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}

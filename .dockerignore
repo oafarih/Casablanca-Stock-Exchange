@@ -21,6 +21,7 @@ data/
 # Not needed in the image
 backend/tests/
 web/
+frontend/
 
 # Test/lint artifacts
 .pytest_cache/
