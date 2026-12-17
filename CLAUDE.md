@@ -220,7 +220,8 @@ truth for prices); Postgres data lives in the `pgdata` named volume. A fresh clo
 `docker-compose.yml` has four services: `db` (`postgres:17`, port 5432, healthcheck), `api`
 (same image as the worker, `uvicorn` on port 8000, its own `DATABASE_URL` to `db:5432`),
 `frontend` (`frontend/Dockerfile`: Node build, then nginx on port 3000 proxying `/api/` to
-`api:8000`) and `worker`
+`api:8000`, looked up through Docker's DNS at `127.0.0.11` on each request rather than once at
+startup, so a rebuilt `api` container with a new IP doesn't leave nginx answering 502) and `worker`
 (built from `backend/Dockerfile` — `python:3.12-slim` + `uv sync --no-dev`, repo root as build
 context, `WORKDIR /app/backend`, so `ROOT_PATH` resolves to `/app`). The worker waits for `db` to
 be healthy, runs `alembic upgrade head`, then `python -m app.worker`. It gets its own
