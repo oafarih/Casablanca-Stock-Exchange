@@ -7,6 +7,7 @@ from app.db.models import (
     BulletinIndex,
     BulletinPrice,
     BulletinTransaction,
+    CorporateAction,
     MarketDaily,
     MarketOrder,
 )
@@ -21,8 +22,167 @@ BONUS_SHARE_DROP_THRESHOLD = -0.10
 BONUS_SHARE_SEARCH_WINDOW = 60
 BONUS_SHARE_RATIO_TOLERANCE = 0.10
 
+TRANSIENT_WINDOW = 5
+
+SPLIT_EVENT = "split"
 SHARE_EXCHANGE_EVENT = "share_exchange"
-PRICE_ADJUSTING_EVENTS = ("split", SHARE_EXCHANGE_EVENT)
+BONUS_SHARES_EVENT = "bonus_shares"
+LISTING_EVENT = "listing"
+DELISTING_EVENT = "delisting"
+PRICE_ADJUSTING_EVENTS = (SPLIT_EVENT, SHARE_EXCHANGE_EVENT)
+NEW_SHARES_PER_OLD_EVENTS = (SPLIT_EVENT, SHARE_EXCHANGE_EVENT)
+
+DAILY_COLUMNS = ["asset", "symbol", "date", "par_value", "number_of_shares", "close"]
+PREVIOUS_COLUMNS = ["date", "par_value", "number_of_shares", "close", "price_ratio"]
+ACTION_COLUMNS = [
+    "date",
+    "asset",
+    "symbol",
+    "event_type",
+    "related_date",
+    "previous_date",
+    "par_value_before",
+    "par_value_after",
+    "shares_before",
+    "shares_after",
+    "close_before",
+    "close_after",
+    "share_ratio",
+    "price_factor",
+    "reverted",
+    "description",
+]
+UNKNOWN = "unknown"
+SAME_FACTOR = 1e-9
+
+EVENT_LEADS = {
+    SPLIT_EVENT: lambda a: (
+        f"stock split. The par value changed while share capital stayed within "
+        f"{SPLIT_TOLERANCE:.0%}, so each old share became {_number(a.share_ratio, 4)} new shares."
+    ),
+    SHARE_EXCHANGE_EVENT: lambda a: (
+        f"share exchange (merger or consolidation) declared in SHARE_EXCHANGES in "
+        f"constants.py: {SHARE_EXCHANGES[a.asset][1]} old shares became "
+        f"{SHARE_EXCHANGES[a.asset][2]} new shares, so each old share became "
+        f"{_number(a.share_ratio, 4)} new shares."
+    ),
+    BONUS_SHARES_EVENT: lambda a: (
+        f"bonus share issue (free shares). The close fell {abs(a.close_pct):.2%} in one "
+        f"session with the par value and share count unchanged, implying "
+        f"{_number(a.implied_ratio, 4)} shares for each share held. The bulletin raised the "
+        f"share count to {_number(a.shares_after)} (ratio {_number(a.share_ratio, 4)}) on "
+        f"{_day(a.related_date)}, so share counts from {_day(a.date)} until then are "
+        f"backdated to the new count."
+    ),
+    "capital_increase": lambda a: (
+        f"capital increase. Shares outstanding and share capital both rose by more than "
+        f"{SPLIT_TOLERANCE:.0%}."
+    ),
+    "capital_reduction": lambda a: (
+        f"capital reduction. Share capital fell by more than {SPLIT_TOLERANCE:.0%}."
+    ),
+    "no_price_effect": lambda a: (
+        f"small change in shares outstanding or par value (the share count moved by "
+        f"{SPLIT_TOLERANCE:.0%} or less), treated as having no effect on the share price."
+    ),
+    "review": lambda a: (
+        "unclassified change in shares outstanding and par value that fits neither a split "
+        "nor a capital increase or reduction; worth checking against the bulletin."
+    ),
+}
+
+
+def _number(value, decimals: int = 0) -> str:
+    return UNKNOWN if pd.isna(value) else f"{value:,.{decimals}f}"
+
+
+def _percent(value) -> str:
+    return UNKNOWN if pd.isna(value) else f"{value:+.2%}"
+
+
+def _day(value) -> str:
+    return UNKNOWN if pd.isna(value) else pd.Timestamp(value).date().isoformat()
+
+
+def _change(before, after) -> str:
+    if pd.isna(before) or pd.isna(after) or before == 0:
+        return ""
+    return f" ({_percent(after / before - 1)})"
+
+
+def _asset_label(action) -> str:
+    return f"{action.asset} ({action.symbol})" if isinstance(action.symbol, str) else action.asset
+
+
+def _describe_listing(action) -> str:
+    return (
+        f"{_asset_label(action)} first appears in the daily bulletins on {_day(action.date)}, "
+        f"with {_number(action.shares_after)} shares outstanding, a par value of "
+        f"{_number(action.par_value_after, 2)} MAD and a close of "
+        f"{_number(action.close_after, 2)} MAD. No earlier bulletin lists it, so this is its "
+        f"listing or the first bulletin that includes it."
+    )
+
+
+def _describe_delisting(action) -> str:
+    return (
+        f"{_asset_label(action)} last appears in the daily bulletins on {_day(action.date)}, "
+        f"with {_number(action.shares_after)} shares outstanding and a last close of "
+        f"{_number(action.close_after, 2)} MAD. Every bulletin from "
+        f"{_day(action.related_date)} on leaves it out, so it was delisted or stopped being "
+        f"reported after this session."
+    )
+
+
+def _par_value_change(action) -> str:
+    if action.par_value_before == action.par_value_after:
+        return f"with the par value unchanged at {_number(action.par_value_after, 2)} MAD"
+    return (
+        f"and the par value from {_number(action.par_value_before, 2)} to "
+        f"{_number(action.par_value_after, 2)} MAD"
+    )
+
+
+def _describe_change(action) -> str:
+    capital_before = action.shares_before * action.par_value_before
+    capital_after = action.shares_after * action.par_value_after
+    parts = [
+        f"{_asset_label(action)}, {_day(action.date)}: {EVENT_LEADS[action.event_type](action)}",
+        (
+            f"Shares outstanding went from {_number(action.shares_before)} to "
+            f"{_number(action.shares_after)}{_change(action.shares_before, action.shares_after)} "
+            f"{_par_value_change(action)}, so share capital went from "
+            f"{_number(capital_before)} to {_number(capital_after)} MAD."
+        ),
+        (
+            f"The close moved from {_number(action.close_before, 2)} MAD on "
+            f"{_day(action.previous_date)} to {_number(action.close_after, 2)} MAD"
+            f"{_change(action.close_before, action.close_after)}."
+        ),
+    ]
+    if action.reverted is True:
+        parts.append(
+            f"The share count went back to its earlier level within {TRANSIENT_WINDOW} "
+            f"sessions, so this is probably a correction or a typo in the bulletin."
+        )
+    if pd.isna(action.price_factor):
+        parts.append("No adjusted price was available to compare.")
+    elif abs(action.price_factor - 1) < SAME_FACTOR:
+        parts.append("No adjustment was applied to earlier prices.")
+    else:
+        parts.append(
+            f"In market_daily and market_orders, prices before {_day(action.date)} are "
+            f"multiplied by {action.price_factor:.6g} to keep the series continuous."
+        )
+    return " ".join(parts)
+
+
+def _describe_action(action) -> str:
+    if action.event_type == LISTING_EVENT:
+        return _describe_listing(action)
+    if action.event_type == DELISTING_EVENT:
+        return _describe_delisting(action)
+    return _describe_change(action)
 
 
 class ProcessMarket:
@@ -211,7 +371,7 @@ class ProcessMarket:
         capital_ratio = par_ratio * shares_ratio
 
         if abs(capital_ratio - 1) <= tol and abs(shares_ratio - 1) > tol:
-            return "split", par_ratio
+            return SPLIT_EVENT, par_ratio
         if abs(shares_ratio - 1) <= tol:
             return "no_price_effect", 1.0
         if capital_ratio > 1 + tol and shares_ratio > 1 + tol:
@@ -224,7 +384,7 @@ class ProcessMarket:
             self,
             df: pd.DataFrame,
             events: pd.DataFrame,
-            window: int = 5,
+            window: int = TRANSIENT_WINDOW,
             min_move: float = 0.02,
         ) -> pd.DataFrame:
         if events.empty:
@@ -321,8 +481,9 @@ class ProcessMarket:
         df["adjusted_par_value"] = initial_par * df["split_factor"]
         return df.drop(columns=["split_ratio", "split_factor"])
 
-    def _normalize_by_par_value(self, df: pd.DataFrame) -> pd.DataFrame:
-        events = self._classify_corporate_events(df)
+    def _normalize_by_par_value(
+            self, df: pd.DataFrame, events: pd.DataFrame
+        ) -> pd.DataFrame:
         changed_assets = events["asset"].unique() if not events.empty else []
 
         df_changed = df[df["asset"].isin(changed_assets)].copy()
@@ -330,12 +491,9 @@ class ProcessMarket:
 
         if not df_changed.empty:
             df_changed = self._build_split_adjusted_par_value(df_changed, events)
-
-            latest_date = df["date"].max()
-            current_par_value = df_changed.loc[
-                df_changed["date"] == latest_date, ["asset", "adjusted_par_value"]
-            ].rename(columns={"adjusted_par_value": "current_par_value"})
-            df_changed = df_changed.merge(current_par_value, on="asset", how="left")
+            df_changed["current_par_value"] = df_changed.groupby("asset")[
+                "adjusted_par_value"
+            ].transform("last")
 
             for col in ["open", "high", "low", "close", "best_bid", "best_offer"]:
                 df_changed[col] = (
@@ -370,11 +528,9 @@ class ProcessMarket:
             return df.drop(columns=["number_of_shares"])
 
         df = df.sort_values(["asset", "date"]).copy()
-        latest_date = df["date"].max()
-        current_shares = df.loc[
-            df["date"] == latest_date, ["asset", "number_of_shares"]
-        ].rename(columns={"number_of_shares": "current_number_of_shares"})
-        df = df.merge(current_shares, on="asset", how="left")
+        df["current_number_of_shares"] = df.groupby("asset")["number_of_shares"].transform(
+            "last"
+        )
 
         for col in ["open", "high", "low", "close", "best_bid", "best_offer"]:
             df.loc[df["asset"].isin(bonus_assets), col] = (
@@ -423,11 +579,13 @@ class ProcessMarket:
     def get_market(self) -> pd.DataFrame:
         self._merge_info()
         df = self._merge_prices_and_transactions()
-        df, bonus_events = self._process_bonus_share_events(df)
-        df = self._normalize_by_par_value(df)
+        self.df_daily = df[DAILY_COLUMNS].copy()
+        df, self.bonus_events = self._process_bonus_share_events(df)
+        self.share_events = self._classify_corporate_events(df)
+        df = self._normalize_by_par_value(df, self.share_events)
         df = self._compute_market_metrics(df)
         df = self._compute_dominance_metrics(df)
-        df = self._normalize_by_number_of_shares(df, bonus_events)
+        df = self._normalize_by_number_of_shares(df, self.bonus_events)
         df = self._compute_spread_metrics(df)
         return df.sort_values(["date", "asset"], ignore_index=True)
 
@@ -464,6 +622,123 @@ class ProcessMarket:
             ["date", "asset"], ignore_index=True
         )
 
+    def _daily_with_previous(self, df_market: pd.DataFrame) -> pd.DataFrame:
+        adjusted = df_market[["asset", "date", "close"]].rename(
+            columns={"close": "adjusted_close"}
+        )
+        daily = self.df_daily.merge(adjusted, on=["asset", "date"], how="left")
+        daily = daily.sort_values(["asset", "date"], ignore_index=True)
+        daily["price_ratio"] = daily["adjusted_close"] / daily["close"]
+        previous = daily.groupby("asset")[PREVIOUS_COLUMNS].shift()
+        previous.columns = [f"previous_{col}" for col in PREVIOUS_COLUMNS]
+        return pd.concat([daily, previous], axis=1)
+
+    def _bonus_share_actions(self) -> pd.DataFrame:
+        if self.bonus_events.empty:
+            return pd.DataFrame(columns=["asset", "date", "event_type"])
+        bonus = self.bonus_events.rename(
+            columns={"detachment_date": "date", "share_update_date": "related_date"}
+        )
+        return bonus.assign(event_type=BONUS_SHARES_EVENT)
+
+    def _share_change_actions(self, bonus: pd.DataFrame) -> pd.DataFrame:
+        events = self.share_events
+        if events.empty or "event_type" not in events:
+            return pd.DataFrame(columns=["asset", "date", "event_type"])
+        columns = [
+            col
+            for col in ("asset", "date", "event_type", "split_ratio", "reverted")
+            if col in events
+        ]
+        keys = pd.MultiIndex.from_frame(bonus[["asset", "date"]])
+        is_bonus = pd.MultiIndex.from_frame(events[["asset", "date"]]).isin(keys)
+        return events.loc[~is_bonus, columns]
+
+    def _listing_actions(self, daily: pd.DataFrame) -> pd.DataFrame:
+        sessions = pd.Series(sorted(daily["date"].unique()))
+        spans = daily.groupby("asset")["date"].agg(["min", "max"])
+        listings = (
+            spans.loc[spans["min"] > sessions.iloc[0], "min"]
+            .rename("date")
+            .reset_index()
+            .assign(event_type=LISTING_EVENT)
+        )
+        delisted = spans.loc[spans["max"] < sessions.iloc[-1], "max"]
+        delistings = delisted.rename("date").reset_index().assign(
+            event_type=DELISTING_EVENT,
+            related_date=sessions.searchsorted(delisted.values, side="right"),
+        )
+        delistings["related_date"] = sessions.iloc[delistings["related_date"]].values
+        return pd.concat([listings, delistings], ignore_index=True)
+
+    @staticmethod
+    def _fill_action_values(actions: pd.DataFrame) -> pd.DataFrame:
+        listing = actions["event_type"].isin([LISTING_EVENT, DELISTING_EVENT])
+        bonus = actions["event_type"] == BONUS_SHARES_EVENT
+        per_old_share = actions["event_type"].isin(NEW_SHARES_PER_OLD_EVENTS)
+
+        actions["par_value_after"] = actions["par_value"]
+        actions["shares_after"] = actions["number_of_shares"].where(
+            ~bonus, actions.get("new_shares")
+        )
+        actions["close_after"] = actions["close"]
+        for before, previous in (
+            ("par_value_before", "previous_par_value"),
+            ("shares_before", "previous_number_of_shares"),
+            ("close_before", "previous_close"),
+        ):
+            actions[before] = actions[previous].where(~listing)
+        actions["previous_date"] = actions["previous_date"].where(~listing)
+        actions["price_factor"] = (
+            actions["previous_price_ratio"] / actions["price_ratio"]
+        ).where(~listing)
+
+        share_ratio = actions["shares_after"] / actions["shares_before"]
+        share_ratio = share_ratio.where(~per_old_share, 1 / actions["split_ratio"])
+        share_ratio = share_ratio.where(~bonus, actions["actual_ratio"])
+        actions["share_ratio"] = share_ratio.where(~listing)
+        return actions
+
+    @logged
+    def get_corporate_actions(self, df_market: pd.DataFrame) -> pd.DataFrame:
+        daily = self._daily_with_previous(df_market)
+        if daily.empty:
+            return pd.DataFrame(columns=ACTION_COLUMNS)
+        bonus = self._bonus_share_actions()
+        actions = pd.concat(
+            [
+                frame
+                for frame in (
+                    self._share_change_actions(bonus),
+                    bonus,
+                    self._listing_actions(daily),
+                )
+                if not frame.empty
+            ],
+            ignore_index=True,
+        )
+        if actions.empty:
+            return pd.DataFrame(columns=ACTION_COLUMNS)
+
+        for col in ("split_ratio", "actual_ratio", "new_shares", "implied_ratio", "close_pct"):
+            actions[col] = pd.to_numeric(actions.get(col), errors="coerce")
+        actions["related_date"] = pd.to_datetime(actions.get("related_date"))
+        if "reverted" not in actions:
+            actions["reverted"] = None
+        actions = actions.drop(columns=["symbol"], errors="ignore").merge(
+            daily, on=["asset", "date"], how="left"
+        )
+        actions = self._fill_action_values(actions)
+        actions["reverted"] = actions["reverted"].astype(object).where(
+            actions["reverted"].notna(), None
+        )
+        actions["description"] = [
+            _describe_action(action) for action in actions.itertuples(index=False)
+        ]
+        return actions[ACTION_COLUMNS].sort_values(
+            ["date", "asset", "event_type"], ignore_index=True
+        )
+
     @logged
     def save_market(self, df: pd.DataFrame) -> int:
         with self.engine.begin() as conn:
@@ -474,14 +749,21 @@ class ProcessMarket:
         with self.engine.begin() as conn:
             return replace_frame(conn, MarketOrder, df)
 
+    @logged
+    def save_corporate_actions(self, df: pd.DataFrame) -> int:
+        with self.engine.begin() as conn:
+            return replace_frame(conn, CorporateAction, df)
+
 
 @logged
 def main() -> None:
     processor = ProcessMarket()
     df_market = processor.get_market()
     df_orders = processor.get_orders(df_market)
+    df_actions = processor.get_corporate_actions(df_market)
     processor.save_market(df_market)
     processor.save_orders(df_orders)
+    processor.save_corporate_actions(df_actions)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,8 @@ from app.db.models import (
 )
 from app.db.ops import count_rows, mark_ingested
 from app.extract.extract_reports import (
+    canonical_asset,
+    canonical_index,
     check_numeric_or_status,
     clean_numeric_series,
     extract_capital_sector_par,
@@ -103,11 +105,23 @@ def test_process_prices_parses_prices_and_falls_back_to_canonical_asset_name():
     assert row["best_offer"] == 3521.0
 
 
-def test_process_prices_drops_isins_not_in_assets():
+def test_process_prices_keeps_isins_missing_from_the_constants_under_their_bulletin_name():
     date = pd.to_datetime("2025-01-15")
-    line = "UNKNOWN CO MA0000019999 100 100 PEG 1 000,00 T 999,00 1 001,00\n"
+    line = "1000000 100 PEG MA0000019999 UNKNOWN CO 1 000,00 T 999,00 1 001,00\n"
     df = process_prices(line, date)
-    assert df.empty
+    assert df[["isin", "asset"]].values.tolist() == [["MA0000019999", "UNKNOWN CO"]]
+
+
+def test_process_prices_names_removed_assets_from_the_constants():
+    date = pd.to_datetime("2015-01-15")
+    line = "1000000 100 PEG MA0000010803 STE ANONYME MAROCAINE 150,00 T 149,00 151,00\n"
+    df = process_prices(line, date)
+    assert df[["isin", "asset"]].values.tolist() == [["MA0000010803", "SAMIR"]]
+
+
+def test_canonical_asset_falls_back_to_the_isin_without_a_name():
+    assert canonical_asset("MA0000019999", "") == "MA0000019999"
+    assert canonical_asset("MA0000010951", "AFRIQUIA") == "AFRIQUIA GAZ"
 
 
 def test_process_prices_returns_empty_frame_for_no_matches():
@@ -178,6 +192,19 @@ def test_process_transactions_stops_at_total_general():
     assert df.iloc[0]["asset"] == "AFRIQUIA GAZ"
 
 
+def test_process_transactions_keeps_removed_assets_and_drops_unknown_names():
+    text = (
+        "MARCHE CENTRAL\n"
+        "SAMIR 150,00 100 15 000,00 1\n"
+        "UNKNOWN CO 10,00 100 1 000,00 1\n"
+        "TOTAL GENERAL\n"
+    )
+    assert process_transactions(text)["asset"].tolist() == ["SAMIR"]
+    assert process_transactions(text, frozenset({"UNKNOWN CO"}))["asset"].tolist() == [
+        "UNKNOWN CO"
+    ]
+
+
 def test_process_transactions_no_decimals_returns_empty():
     df = process_transactions("nothing to see here\n")
     assert df.empty
@@ -189,6 +216,29 @@ def test_process_index_parses_masi_and_masi_20():
     records = {row["asset"]: row["close"] for _, row in df.iterrows()}
     assert records["MASI"] == 15234.56
     assert records["MASI 20"] == 12345.67
+
+
+def test_process_index_maps_old_names_to_todays():
+    text = "MSI 20 1 012,34 0,50 %\nASSURANCES 3 456,78 -1,20 %\nBANQUES 2 345,67 0,10 %\n"
+    df = process_index(text)
+    records = {row["asset"]: row["close"] for _, row in df.iterrows()}
+    assert records == {
+        "MASI 20": 1012.34,
+        "MASI ASSURANCES": 3456.78,
+        "MASI BANQUES": 2345.67,
+    }
+
+
+def test_process_index_ignores_unprefixed_sector_lines_once_prefixed_names_appear():
+    text = "MASI ASSURANCES 3 456,78 -1,20 %\nBANQUES 99 999 999 25,10 %\n"
+    df = process_index(text)
+    assert df["asset"].tolist() == ["MASI ASSURANCES"]
+
+
+def test_canonical_index_normalizes_case_and_spaces():
+    assert canonical_index("masi   20") == ("MASI 20", False)
+    assert canonical_index("Assurances") == ("MASI ASSURANCES", True)
+    assert canonical_index("MADEX") == ("MADEX", False)
 
 
 def test_process_index_ignores_non_index_lines():
@@ -318,6 +368,12 @@ def test_parse_args_reads_an_optional_redo_date():
     assert parse_args([]).redo_from is None
 
 
+def test_parse_args_redo_all_starts_from_the_earliest_date():
+    assert parse_args(["--redo-all"]).redo_from == date.min
+    with pytest.raises(SystemExit):
+        parse_args(["--redo-all", "--redo-from", "2026-11-16"])
+
+
 def _extract_two_days(tmp_path, pg_engine, monkeypatch) -> list[str]:
     keys = ["reports/2025-01-14_daily_report.pdf", "reports/2025-01-15_daily_report.pdf"]
     for key in keys:
@@ -338,6 +394,18 @@ def test_forget_reports_drops_rows_and_keys_from_the_date_on(tmp_path, pg_engine
         for model in (BulletinPrice, BulletinTransaction, BulletinIndex):
             assert conn.execute(select(model.date)).scalars().all() == [date(2025, 1, 14)]
     assert pending_keys(pg_engine, [first, second]) == [second]
+
+
+@pytest.mark.postgres
+def test_forget_reports_from_the_earliest_date_drops_everything(tmp_path, pg_engine, monkeypatch):
+    first, second = _extract_two_days(tmp_path, pg_engine, monkeypatch)
+
+    assert forget_reports(pg_engine, date.min) == 2
+
+    with pg_engine.connect() as conn:
+        for model in (BulletinPrice, BulletinTransaction, BulletinIndex, IngestedReport):
+            assert count_rows(conn, model) == 0
+    assert pending_keys(pg_engine, [first, second]) == [first, second]
 
 
 @pytest.mark.postgres

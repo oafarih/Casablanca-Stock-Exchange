@@ -14,7 +14,7 @@ Python backend that collects and normalizes market data for **Bourse de Casablan
 | **Extract tables** | Parses those PDFs with `pdfplumber` and loads structured rows into Postgres (`bulletin_prices`, `bulletin_transactions`, `bulletin_index`). |
 | **News scraping** | Scrapes boursenews.ma market articles into `news_articles`, deduplicated by URL. |
 | **Market holidays** | Scrapes the exchange's current-year holiday calendar (fixed and lunar dates, confirmation status) into `holidays`, driving which dates the daily job skips — runs monthly. |
-| **Market normalization** | Rebuilds a clean, split/bonus-share-adjusted OHLCV table (with market-cap and dominance metrics) and normalized transactions from the extracted bulletins into `market_daily` and `market_orders`. |
+| **Market normalization** | Rebuilds a clean, split/bonus-share-adjusted OHLCV table (with market-cap and dominance metrics) and normalized transactions from the extracted bulletins into `market_daily` and `market_orders`, and lists the corporate actions it found in `corporate_actions`. |
 
 The codebase encodes the exchange's naming conventions (listed companies, MASI family indices, sectors, segments) in `backend/app/constants.py` so parsers can validate and align rows with official terminology.
 
@@ -153,7 +153,7 @@ PostgreSQL holds every table the pipeline produces.
 |---|---|
 | `assets` | nothing yet: the symbol manifest that replaced the old `info.csv`, loaded once during the restructure |
 | `bulletin_prices`, `bulletin_transactions`, `bulletin_index`, `ingested_reports` | `extract_reports.py` |
-| `market_daily`, `market_orders` | `process_market.py` (replaced every run) |
+| `market_daily`, `market_orders`, `corporate_actions` | `process_market.py` (replaced every run) |
 | `news_articles`, `ingested_articles` | `scrape_boursenews.py` |
 | `holidays` | `scrape_holidays.py` |
 
@@ -369,12 +369,21 @@ uv run python -m app.extract.extract_reports
    `bulletin_index`, and records the PDF in `ingested_reports`, all in one transaction. A PDF that
    fails to parse leaves no rows behind and is retried on the next run.
 
-Only stocks listed in `ASSETS` in `backend/app/constants.py` are kept, so when a new stock is
-listed (or one is renamed) after its first bulletins were extracted, add it to `constants.py` and to
-the `assets` table, then extract those bulletins again and rebuild the market tables:
+Every stock row in the prices table is kept, listed or not. Its name comes from `ASSETS` or
+`REMOVED_ASSETS` in `backend/app/constants.py` when its ISIN is there, otherwise from the bulletin
+itself (or the ISIN when the bulletin gives none). Transactions are kept for those names and for
+the names in that day's prices. Index names are mapped to today's: the sector indices used to be
+printed without the `MASI ` prefix (`ASSURANCES` is now `MASI ASSURANCES`), and
+`INDEX_NAME_CHANGE` covers other renames (`MSI 20` is now `MASI 20`). Unprefixed sector names are
+ignored in a bulletin that already prints the prefixed ones.
+
+When a new stock is listed (or one is renamed) after its first bulletins were extracted, add it to
+`constants.py` and to the `assets` table, then extract those bulletins again and rebuild the
+market tables:
 
 ```bash
 uv run python -m app.extract.extract_reports --redo-from 2026-11-16   # deletes rows from that date on, re-extracts
+uv run python -m app.extract.extract_reports --redo-all               # deletes every row, re-extracts every PDF
 uv run python -m app.transform.process_market
 ```
 
@@ -418,8 +427,17 @@ by (derived from `close` / raw close, so it's automatically consistent with what
 adjustment `get_market()` actually applied — both split and bonus events adjust `quantity`,
 inversely to `price`). `quantity_mad` is left as originally recorded, since it's the actual MAD
 value exchanged at the time and `price x quantity` is invariant under the adjustment.
-`save_orders()` replaces `market_orders` the same way. Run this daily, after
-`extract_reports.py`, so both tables reflect the latest bulletin.
+`save_orders()` replaces `market_orders` the same way.
+
+`get_corporate_actions(df_market)` lists every event the normalization found, one row each, into
+`corporate_actions`: splits, bonus share issues, share exchanges, capital increases and reductions,
+smaller share-count or par-value changes and unclassified ones, plus each stock's first and last
+appearance in the bulletins (`listing`, `delisting`). Each row has the shares outstanding, par value
+and close before and after, the new shares per old share (`share_ratio`), the factor applied to
+earlier prices in `market_daily` and `market_orders` (`price_factor`), whether the share count went
+back within 5 sessions (`reverted`, likely a bulletin typo), and a plain-English `description`
+that reads on its own. `save_corporate_actions()` replaces the table. Run this daily, after
+`extract_reports.py`, so the tables reflect the latest bulletin.
 
 ### 5. Market holidays (`backend/app/scrape/scrape_holidays.py`)
 

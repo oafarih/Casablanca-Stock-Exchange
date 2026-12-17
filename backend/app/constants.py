@@ -177,6 +177,10 @@ SECTOR_INDEXES = [
     "MASI TRANSPORT",
 ]
 INDEXES = BROAD_INDEXES + SECTOR_INDEXES
+INDEX_PREFIX = "MASI "
+INDEX_NAME_CHANGE = {
+    "MSI 20": "MASI 20",
+}
 SECTORS = {
     "AGR": "Agroalimentaire et Production",
     "ASS": "Assurances",

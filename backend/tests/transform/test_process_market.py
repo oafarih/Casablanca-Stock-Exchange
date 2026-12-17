@@ -8,6 +8,7 @@ from app.db.models import (
     Asset,
     BulletinPrice,
     BulletinTransaction,
+    CorporateAction,
     MarketDaily,
     MarketOrder,
 )
@@ -606,6 +607,127 @@ def test_share_exchange_applies_when_no_share_count_changes(exchange_market):
     exchange_market.df_prices["number_of_shares"] = 2_064_000
     df = exchange_market.get_market()
     assert _closes(df, "LABEL VIE GROUPE") == pytest.approx([3650 * 11 / 8, 5020, 5050])
+
+
+def _actions(pp):
+    return pp.get_corporate_actions(pp.get_market())
+
+
+def _action(actions, asset, event_type):
+    rows = actions[(actions["asset"] == asset) & (actions["event_type"] == event_type)]
+    assert len(rows) == 1
+    return rows.iloc[0]
+
+
+def test_get_corporate_actions_records_a_split(process_market):
+    split = _action(_actions(process_market), "AUTO HALL", "split")
+
+    assert split["date"] == pd.Timestamp(DATES[1])
+    assert split["symbol"] == "ATH"
+    assert split["previous_date"] == pd.Timestamp(DATES[0])
+    assert (split["par_value_before"], split["par_value_after"]) == (100, 50)
+    assert (split["shares_before"], split["shares_after"]) == (500_000, 1_000_000)
+    assert (split["close_before"], split["close_after"]) == (200, 105)
+    assert split["share_ratio"] == pytest.approx(2)
+    assert split["price_factor"] == pytest.approx(0.5)
+    assert "stock split" in split["description"]
+    assert "multiplied by 0.5" in split["description"]
+
+
+def test_get_corporate_actions_records_bonus_shares_instead_of_a_capital_increase(
+        process_market,
+    ):
+    actions = _actions(process_market)
+    bonus = _action(actions, "ATTIJARIWAFA BANK", "bonus_shares")
+
+    assert bonus["date"] == pd.Timestamp(DATES[1])
+    assert bonus["related_date"] == pd.Timestamp(DATES[2])
+    assert (bonus["shares_before"], bonus["shares_after"]) == (1_000_000, 1_200_000)
+    assert bonus["share_ratio"] == pytest.approx(1.2)
+    assert bonus["price_factor"] == pytest.approx(1 / 1.2)
+    assert "fell 16.67%" in bonus["description"]
+    assert actions.loc[actions["asset"] == "ATTIJARIWAFA BANK", "event_type"].tolist() == [
+        "bonus_shares"
+    ]
+
+
+def test_get_corporate_actions_leaves_out_assets_without_events(process_market):
+    actions = _actions(process_market)
+    assert "AFRIQUIA GAZ" not in set(actions["asset"])
+    assert list(actions.columns) == [
+        "date",
+        "asset",
+        "symbol",
+        "event_type",
+        "related_date",
+        "previous_date",
+        "par_value_before",
+        "par_value_after",
+        "shares_before",
+        "shares_after",
+        "close_before",
+        "close_after",
+        "share_ratio",
+        "price_factor",
+        "reverted",
+        "description",
+    ]
+
+
+def test_get_corporate_actions_records_a_share_exchange(exchange_market):
+    exchange = _action(_actions(exchange_market), "LABEL VIE GROUPE", "share_exchange")
+
+    assert exchange["share_ratio"] == pytest.approx(8 / 11)
+    assert exchange["price_factor"] == pytest.approx(11 / 8)
+    assert "11 old shares became 8 new shares" in exchange["description"]
+
+
+def _drop_rows(pp, asset, date):
+    for name in ("df_prices", "df_transactions"):
+        frame = getattr(pp, name)
+        setattr(pp, name, frame[~((frame["asset"] == asset) & (frame["date"] == date))])
+
+
+def test_get_corporate_actions_records_listings_and_delistings(process_market):
+    _drop_rows(process_market, "AFRIQUIA GAZ", DATES[0])
+    _drop_rows(process_market, "AUTO HALL", DATES[2])
+    actions = _actions(process_market)
+
+    listing = _action(actions, "AFRIQUIA GAZ", "listing")
+    assert listing["date"] == pd.Timestamp(DATES[1])
+    assert listing["shares_after"] == 2_000_000
+    assert pd.isna(listing["shares_before"]) and pd.isna(listing["price_factor"])
+    assert "first appears in the daily bulletins on 2025-01-14" in listing["description"]
+
+    delisting = _action(actions, "AUTO HALL", "delisting")
+    assert delisting["date"] == pd.Timestamp(DATES[1])
+    assert delisting["related_date"] == pd.Timestamp(DATES[2])
+    assert "from 2025-01-15 on leaves it out" in delisting["description"]
+
+
+def test_get_market_adjusts_assets_that_left_before_the_last_session(process_market):
+    _drop_rows(process_market, "AUTO HALL", DATES[2])
+    df = process_market.get_market()
+    assert _closes(df, "AUTO HALL") == [100.0, 105.0]
+
+
+@pytest.mark.postgres
+def test_save_corporate_actions_replaces_corporate_actions(process_market, pg_engine):
+    process_market.engine = pg_engine
+    actions = _actions(process_market)
+
+    assert process_market.save_corporate_actions(actions) == len(actions)
+    assert process_market.save_corporate_actions(actions) == len(actions)
+
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            select(CorporateAction.asset, CorporateAction.event_type, CorporateAction.related_date)
+            .order_by(CorporateAction.asset)
+        ).all()
+    assert [tuple(row) for row in rows] == [
+        ("ATTIJARIWAFA BANK", "bonus_shares", dt.date.fromisoformat(DATES[2])),
+        ("AUTO HALL", "split", None),
+    ]
 
 
 @pytest.mark.postgres

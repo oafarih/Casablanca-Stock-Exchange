@@ -10,11 +10,15 @@ from sqlalchemy import Engine, delete, select
 
 from app.constants import (
     ASSETS,
+    INDEX_NAME_CHANGE,
+    INDEX_PREFIX,
     INDEXES,
     ISIN_CHANGE,
     NAME_CHANGE,
     RAW_PATH,
+    REMOVED_ASSETS,
     REPORTS_DIR,
+    SECTOR_INDEXES,
     SECTORS,
     TABLE_TITLES_DAILY,
 )
@@ -31,6 +35,10 @@ from app.log import logged
 PDF_PATTERN = "*.pdf"
 PROG = "python -m app.extract.extract_reports"
 REDO_HELP = "forget the reports dated on or after YYYY-MM-DD and extract them again"
+REDO_ALL_HELP = "forget every report and extract them all again"
+KNOWN_ASSETS = {**REMOVED_ASSETS, **ASSETS}
+KNOWN_NAMES = frozenset(KNOWN_ASSETS.values())
+NUMBERED_INDEX = re.compile(r"^(MA?SI 20)\b")
 
 
 def get_text(pdf_source) -> dict[int, str]:
@@ -311,19 +319,9 @@ def process_prices(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=_OHLC_FULL_COLS)
     df["asset"] = df["asset"].replace(NAME_CHANGE)
     df["isin"] = df["isin"].replace(ISIN_CHANGE)
-
-    if ASSETS:
-        df = df.loc[df["isin"].isin(ASSETS.keys())]
-
-    df["asset"] = df.apply(
-        lambda row: (
-            ASSETS[row["isin"]]
-            if (row["asset"] == "" or row["asset"] not in ASSETS.values())
-            and row["isin"] in ASSETS
-            else row["asset"]
-        ),
-        axis=1,
-    )
+    df["asset"] = [
+        canonical_asset(isin, name) for isin, name in zip(df["isin"], df["asset"])
+    ]
 
     for col in _OHLC_FULL_COLS:
         if col not in ("isin", "asset", "sector_abbreviation"):
@@ -339,7 +337,13 @@ def process_prices(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
     return df
 
 
-def process_transactions(text: str) -> pd.DataFrame:
+def canonical_asset(isin: str, name: str) -> str:
+    if isin in KNOWN_ASSETS and name not in KNOWN_NAMES:
+        return KNOWN_ASSETS[isin]
+    return name or isin
+
+
+def process_transactions(text: str, names: frozenset[str] = KNOWN_NAMES) -> pd.DataFrame:
     _TRANSACTIONS_FULL_COLS = [
         "asset",
         "price",
@@ -408,9 +412,7 @@ def process_transactions(text: str) -> pd.DataFrame:
 
     df = pd.DataFrame(rows)
     df["asset"] = df["asset"].replace(NAME_CHANGE)
-
-    if ASSETS:
-        df = df.loc[df["asset"].isin(ASSETS.values())]
+    df = df.loc[df["asset"].isin(names)]
 
     for col in ("price", "quantity", "quantity_mad", "number_of_contracts"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -418,20 +420,26 @@ def process_transactions(text: str) -> pd.DataFrame:
     return df[_TRANSACTIONS_FULL_COLS]
 
 
+def canonical_index(name: str) -> tuple[str, bool]:
+    name = " ".join(name.upper().split())
+    name = INDEX_NAME_CHANGE.get(name, name)
+    if name not in INDEXES and f"{INDEX_PREFIX}{name}" in INDEXES:
+        return f"{INDEX_PREFIX}{name}", True
+    return name, False
+
+
 def process_index(text: str) -> pd.DataFrame:
     rows = []
     for line in text.split("\n"):
-        if not line.strip().startswith("MASI"):
-            continue
-
         pct_match = re.search(r"-?\d+[,\.]\d+\s*%", line)
         if not pct_match:
             continue
         line = line[: pct_match.start()].strip()
 
-        if re.match(r"^MASI 20\b", line):
-            name = "MASI 20"
-            value = line[len("MASI 20") :].strip()
+        numbered = NUMBERED_INDEX.match(line)
+        if numbered:
+            name = numbered.group(1)
+            value = line[numbered.end() :].strip()
         else:
             value_match = re.search(r"(\d[\d\s]*(?:,\d+)?)$", line)
             if not value_match:
@@ -439,11 +447,13 @@ def process_index(text: str) -> pd.DataFrame:
             name = line[: value_match.start()].strip()
             value = value_match.group(1).strip()
 
-        rows.append([name, value])
+        rows.append([*canonical_index(name), value])
 
-    df = pd.DataFrame(rows, columns=["asset", "close"])
-    df["asset"] = df["asset"].apply(lambda x: x.upper())
+    df = pd.DataFrame(rows, columns=["asset", "prefixed", "close"])
     df = df.loc[df["asset"].isin(INDEXES)]
+    if (~df["prefixed"] & df["asset"].isin(SECTOR_INDEXES)).any():
+        df = df.loc[~df["prefixed"]]
+    df = df.drop(columns=["prefixed"])
     df["close"] = clean_numeric_series(df["close"])
     return df
 
@@ -498,7 +508,9 @@ def extract_one_pdf(engine: Engine, raw_path: Path, key: str) -> bool:
     )
 
     df_prices = process_prices(text_prices, date)
-    df_transactions = process_transactions(text_transactions)
+    df_transactions = process_transactions(
+        text_transactions, KNOWN_NAMES | set(df_prices["asset"])
+    )
     df_index = process_index(text_index)
 
     df_prices["date"] = date
@@ -515,7 +527,15 @@ def extract_one_pdf(engine: Engine, raw_path: Path, key: str) -> bool:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog=PROG)
-    parser.add_argument("--redo-from", type=dt.date.fromisoformat, help=REDO_HELP)
+    redo = parser.add_mutually_exclusive_group()
+    redo.add_argument("--redo-from", type=dt.date.fromisoformat, help=REDO_HELP)
+    redo.add_argument(
+        "--redo-all",
+        action="store_const",
+        const=dt.date.min,
+        dest="redo_from",
+        help=REDO_ALL_HELP,
+    )
     return parser.parse_args(argv)
 
 

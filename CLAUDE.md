@@ -83,6 +83,7 @@ network call. Transform tests build small synthetic DataFrames by hand and call 
 python -m app.scrape.scrape_reports      # download daily bulletin PDFs -> data/raw/reports/
 python -m app.extract.extract_reports    # parse PDFs -> bulletin_prices/bulletin_transactions/bulletin_index
 python -m app.extract.extract_reports --redo-from 2026-11-16   # forget and re-extract PDFs from that date on
+python -m app.extract.extract_reports --redo-all   # forget and re-extract every PDF
 python -m app.scrape.scrape_boursenews   # boursenews.ma articles -> news_articles
 python -m app.scrape.scrape_holidays     # market holiday calendar -> holidays
 python -m app.transform.process_market   # normalize daily prices -> market_daily/market_orders
@@ -117,7 +118,13 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    imported `ingested_reports` rows still match). Idempotent: `extract_reports.py` skips keys
    already in `ingested_reports` (`pending_keys`), and `extract_one_pdf` writes one PDF's rows and
    its `ingested_reports` row in a single transaction, so a PDF that fails to parse leaves nothing
-   behind and is retried next run.
+   behind and is retried next run. Every stock row of the prices table is kept: `canonical_asset`
+   names it from `ASSETS`/`REMOVED_ASSETS` by ISIN, else keeps the bulletin's name (or the ISIN).
+   Transactions are kept for those known names plus that day's price names. `canonical_index`
+   maps old index names to today's: `INDEX_NAME_CHANGE` (`MSI 20` → `MASI 20`), then the
+   `INDEX_PREFIX` (`ASSURANCES` → `MASI ASSURANCES`, for bulletins printed before the sector
+   indices got the prefix); unprefixed sector lines are dropped from a bulletin that already
+   prints prefixed ones.
 3. **`backend/app/transform/`** — `ProcessMarket` in `process_market.py`. Its `__init__(engine=None)`
    loads `assets`, `bulletin_prices`, `bulletin_transactions` and `bulletin_index` into pandas
    (raising if `assets` is empty) and produces cleaned/joined DataFrames (splits, bonus shares,
@@ -126,7 +133,16 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    - `ProcessMarket.save_market()` → `market_daily`, and `ProcessMarket.save_orders()` →
      `market_orders` (the `bulletin_transactions` rows with `price`/`quantity` normalized by the
      same per-`(asset, date)` ratio `market_daily`'s `close` was, derived from `close` / raw close
-     so it can never drift out of sync with whatever `get_market()` actually did). Run
+     so it can never drift out of sync with whatever `get_market()` actually did), and
+     `ProcessMarket.save_corporate_actions()` → `corporate_actions`, built by
+     `get_corporate_actions(df_market)` from what `get_market()` kept on the instance
+     (`df_daily`, `share_events`, `bonus_events`): one row per split, bonus issue, share exchange,
+     capital increase/reduction, minor (`no_price_effect`) or unclassified (`review`) change, plus
+     `listing`/`delisting` (first/last session in the bulletins), with before/after values,
+     `share_ratio`, `price_factor` (the adjustment actually applied, from adjusted/raw close) and an
+     English `description` written to be read alone (by Omar or an LLM). A bonus issue replaces the
+     capital increase the classifier sees on its detachment date. Normalization scales each asset
+     to its own last session, so assets that left the bulletins keep adjusted prices. Run
      `python -m app.transform.process_market` after `extract_reports.py`.
    The `assets` table (symbol, name, sector, ...) replaced the old `info.csv`; it was filled once
    by the removed DuckDB import and nothing writes it yet.
@@ -179,20 +195,25 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
 `backend/app/constants.py` is the single source of truth for domain data everything else depends on:
 the paths `ROOT_PATH`/`RAW_PATH`/`REPORTS_DIR`, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), share exchange ratios
 (`SHARE_EXCHANGES`), the current
-`ASSETS`/`REMOVED_ASSETS` listing, MASI index and sector names, and the PDF section-title strings
+`ASSETS`/`REMOVED_ASSETS` listing, MASI index and sector names (and old index names:
+`INDEX_PREFIX`, `INDEX_NAME_CHANGE`), and the PDF section-title strings
 (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`) parsers match against — including
 duplicated-letter variants, since some bulletin PDFs extract text with doubled characters. When
 bulletin parsing breaks, check here first: a renamed company, changed ISIN, or new sector likely
 needs an entry added to one of these dicts rather than a code change in the parser itself.
 
-A stock missing from `ASSETS` is silently dropped by the parser, so a new listing or a rename
-needs its `constants.py` entry *and* an `assets` table row (symbol, sector), then
+A stock missing from `ASSETS`/`REMOVED_ASSETS` is still extracted, under the bulletin's name and
+with no symbol (it counts in market totals but not in the API's asset list), so a new listing or a
+rename needs its `constants.py` entry *and* an `assets` table row (symbol, sector), then
 `python -m app.extract.extract_reports --redo-from YYYY-MM-DD` (which deletes the bulletin rows and
 `ingested_reports` keys from that date on and extracts those PDFs again) and `process_market`.
 `backend/app/db/fix_listings_2026_12.py` is a one-time script that did this for the November 2026
 IPOs (JET ENERGY `NRJ`, LAPROPHAN `LPH`), the upcoming WATEC (`WTC`) and LABEL VIE becoming
-LABEL VIE GROUPE (symbol LBV becomes LBG, and its history is renamed in place); it goes in the final
-cleanup.
+LABEL VIE GROUPE (symbol LBV becomes LBG, and its history is renamed in place), and
+`backend/app/db/backfill_removed_assets_2026_12.py` added the `REMOVED_ASSETS` stocks to `assets`
+(symbols from public listings, sectors copied from a listed peer with the same code; LYDEC and
+NEXANS MAROC got the closest current sector, ELC and IBE, since theirs no longer exist) and
+re-extracted every PDF; both go in the final cleanup.
 
 `process_market` infers splits from par-value changes and bonus shares from a price drop followed
 by a matching share-count rise, but it can't infer a merger's exchange ratio: a share-count drop

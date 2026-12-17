@@ -1,3 +1,4 @@
+import datetime as dt
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -121,6 +122,29 @@ class MarketOrder(Base):
     quantity_mad: Mapped[float | None] = mapped_column(Double)
     number_of_contracts: Mapped[float | None] = mapped_column(Double)
     market: Mapped[str | None] = mapped_column(String)
+
+
+class CorporateAction(Base):
+    __tablename__ = "corporate_actions"
+    __table_args__ = (Index("ix_corporate_actions_asset_date", "asset", "date"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    date: Mapped[date] = mapped_column(Date, index=True)
+    asset: Mapped[str] = mapped_column(String)
+    symbol: Mapped[str | None] = mapped_column(String)
+    event_type: Mapped[str] = mapped_column(String)
+    related_date: Mapped[dt.date | None] = mapped_column(Date)
+    previous_date: Mapped[dt.date | None] = mapped_column(Date)
+    par_value_before: Mapped[float | None] = mapped_column(Double)
+    par_value_after: Mapped[float | None] = mapped_column(Double)
+    shares_before: Mapped[float | None] = mapped_column(Double)
+    shares_after: Mapped[float | None] = mapped_column(Double)
+    close_before: Mapped[float | None] = mapped_column(Double)
+    close_after: Mapped[float | None] = mapped_column(Double)
+    share_ratio: Mapped[float | None] = mapped_column(Double)
+    price_factor: Mapped[float | None] = mapped_column(Double)
+    reverted: Mapped[bool | None]
+    description: Mapped[str] = mapped_column(String)
 
 
 class NewsArticle(Base):
