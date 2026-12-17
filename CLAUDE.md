@@ -176,7 +176,8 @@ context, `WORKDIR /app/backend`, so `ROOT_PATH` resolves to `/app`). The worker 
 be healthy, runs `alembic upgrade head`, then `python -m app.worker`. It gets its own
 `DATABASE_URL` pointing at `db:5432` (built from the `POSTGRES_*` values, since `.env`'s
 `localhost` only resolves on the host) and bind-mounts `./data/raw` and `./logs`, so files land in
-the same folders as when scripts run on the host.
+the same folders as when scripts run on the host. It sets `dns: [1.1.1.1, 8.8.8.8]` because Docker Desktop on
+the owner's Windows/WSL machine failed to resolve outside hostnames inside the container.
 
 ### Logging
 

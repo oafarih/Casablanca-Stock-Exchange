@@ -114,7 +114,9 @@ logs/
 downloader only looks back about a month), so back it up. Everything in Postgres except the
 `assets` table can be rebuilt from it and from the websites. The worker container bind-mounts
 `./data/raw` and `./logs`, so files it writes show up in the same folders as when you run a script
-on the host.
+on the host. It also uses public DNS servers (`1.1.1.1`, `8.8.8.8`), because
+Docker Desktop on Windows/WSL can fail to resolve outside hostnames inside containers, which makes
+every scrape fail with `NameResolutionError`.
 
 ---
 
