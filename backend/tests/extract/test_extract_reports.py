@@ -18,14 +18,18 @@ from app.extract.extract_reports import (
     clean_numeric_series,
     extract_capital_sector_par,
     extract_one_pdf,
+    forget_reports,
     format_numbers,
     format_transactions_numbers,
     get_table_pages,
     list_report_keys,
+    main,
+    parse_args,
     pending_keys,
     process_index,
     process_prices,
     process_transactions,
+    report_date,
 )
 
 FAKE_PAGES = {
@@ -303,3 +307,46 @@ def test_extract_one_pdf_rolls_back_and_returns_none_on_failure(
     with pg_engine.connect() as conn:
         assert count_rows(conn, BulletinPrice) == 0
     assert pending_keys(pg_engine, [key]) == [key]
+
+
+def test_report_date_reads_the_file_name():
+    assert report_date("reports/2026-11-16_daily_report.pdf") == date(2026, 11, 16)
+
+
+def test_parse_args_reads_an_optional_redo_date():
+    assert parse_args(["--redo-from", "2026-11-16"]).redo_from == date(2026, 11, 16)
+    assert parse_args([]).redo_from is None
+
+
+def _extract_two_days(tmp_path, pg_engine, monkeypatch) -> list[str]:
+    keys = ["reports/2025-01-14_daily_report.pdf", "reports/2025-01-15_daily_report.pdf"]
+    for key in keys:
+        _write_report(tmp_path, key)
+    monkeypatch.setattr(extract_reports_module, "get_text", lambda pdf_source: FAKE_PAGES)
+    for key in keys:
+        extract_one_pdf(pg_engine, tmp_path, key)
+    return keys
+
+
+@pytest.mark.postgres
+def test_forget_reports_drops_rows_and_keys_from_the_date_on(tmp_path, pg_engine, monkeypatch):
+    first, second = _extract_two_days(tmp_path, pg_engine, monkeypatch)
+
+    assert forget_reports(pg_engine, date(2025, 1, 15)) == 1
+
+    with pg_engine.connect() as conn:
+        for model in (BulletinPrice, BulletinTransaction, BulletinIndex):
+            assert conn.execute(select(model.date)).scalars().all() == [date(2025, 1, 14)]
+    assert pending_keys(pg_engine, [first, second]) == [second]
+
+
+@pytest.mark.postgres
+def test_main_extracts_again_from_the_redo_date(tmp_path, pg_engine, monkeypatch):
+    _extract_two_days(tmp_path, pg_engine, monkeypatch)
+    monkeypatch.setattr(extract_reports_module, "RAW_PATH", tmp_path)
+    monkeypatch.setattr(extract_reports_module, "get_engine", lambda: pg_engine)
+
+    assert main() == 0
+    assert main(date(2025, 1, 15)) == 1
+    with pg_engine.connect() as conn:
+        assert count_rows(conn, BulletinPrice) == 2

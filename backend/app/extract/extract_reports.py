@@ -1,10 +1,12 @@
+import argparse
+import datetime as dt
 import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pdfplumber
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, delete, select
 
 from app.constants import (
     ASSETS,
@@ -27,6 +29,8 @@ from app.db.session import get_engine
 from app.log import logged
 
 PDF_PATTERN = "*.pdf"
+PROG = "python -m app.extract.extract_reports"
+REDO_HELP = "forget the reports dated on or after YYYY-MM-DD and extract them again"
 
 
 def get_text(pdf_source) -> dict[int, str]:
@@ -457,10 +461,28 @@ def list_report_keys(raw_path: Path) -> list[str]:
     )
 
 
+def report_date(key: str) -> dt.date:
+    return dt.date.fromisoformat(key.rsplit("/", 1)[-1].split("_")[0])
+
+
+@logged
+def forget_reports(engine: Engine, since: dt.date) -> int:
+    with engine.connect() as conn:
+        keys = [
+            key
+            for key in conn.execute(select(IngestedReport.source_key)).scalars()
+            if report_date(key) >= since
+        ]
+    with engine.begin() as conn:
+        for model in (BulletinPrice, BulletinTransaction, BulletinIndex):
+            conn.execute(delete(model).where(model.date >= since))
+        conn.execute(delete(IngestedReport).where(IngestedReport.source_key.in_(keys)))
+    return len(keys)
+
+
 @logged(suppress=True)
 def extract_one_pdf(engine: Engine, raw_path: Path, key: str) -> bool:
-    date_str = key.rsplit("/", 1)[-1].split("_")[0]
-    date = pd.to_datetime(date_str)
+    date = pd.Timestamp(report_date(key))
 
     text = get_text(raw_path / key)
     tables_page = get_table_pages(text, TABLE_TITLES_DAILY)
@@ -491,12 +513,20 @@ def extract_one_pdf(engine: Engine, raw_path: Path, key: str) -> bool:
     return True
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog=PROG)
+    parser.add_argument("--redo-from", type=dt.date.fromisoformat, help=REDO_HELP)
+    return parser.parse_args(argv)
+
+
 @logged
-def main() -> int:
+def main(redo_from: dt.date | None = None) -> int:
     engine = get_engine()
+    if redo_from is not None:
+        forget_reports(engine, redo_from)
     pending = pending_keys(engine, list_report_keys(RAW_PATH))
     return sum(1 for key in pending if extract_one_pdf(engine, RAW_PATH, key))
 
 
 if __name__ == "__main__":
-    main()
+    main(parse_args().redo_from)

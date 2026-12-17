@@ -3,11 +3,8 @@ from app.constants import (
     ISIN_CHANGE,
     NAME_CHANGE,
     REMOVED_ASSETS,
-    SYMBOLS_INDUSTRY,
     TABLE_TITLES_DAILY,
 )
-
-KNOWN_INDUSTRIES = {"Banking", "Insurance", "Real_Estate", "Other"}
 
 
 def test_no_isin_overlap_between_assets_and_removed_assets():
@@ -35,16 +32,6 @@ def test_name_change_targets_are_currently_listed_or_renamed_again():
         assert new_name in all_current_or_past_names, (
             f"{old_name} -> {new_name} not reachable"
         )
-
-
-def test_symbols_industry_values_are_known_industries():
-    for symbol, industry in SYMBOLS_INDUSTRY.items():
-        assert industry in KNOWN_INDUSTRIES, f"{symbol}: unknown industry {industry}"
-
-
-def test_symbols_industry_has_no_duplicate_symbols():
-    symbols = list(SYMBOLS_INDUSTRY.keys())
-    assert len(symbols) == len(set(symbols))
 
 
 def test_table_titles_daily_has_expected_sections():

@@ -65,7 +65,7 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 All backend commands below run from `backend/` (`cd backend && uv sync`). `.env`, `data/` and
 `logs/` stay at the repo root.
 
-- `backend/app/constants.py` — official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`), `SYMBOLS_INDUSTRY` (symbol → `Banking`/`Insurance`/`Real_Estate`/`Other`, kept for the upcoming PDF-based fundamentals), and the paths `ROOT_PATH` (repo root) and `RAW_PATH` (`data/raw/`). Each script under `scrape/`/`extract/`/`transform/` additionally defines its *own* URLs, file names and other literals at the top of the file.
+- `backend/app/constants.py` — official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`), and the paths `ROOT_PATH` (repo root) and `RAW_PATH` (`data/raw/`). Each script under `scrape/`/`extract/`/`transform/` additionally defines its *own* URLs, file names and other literals at the top of the file.
 - `backend/app/db/` — SQLAlchemy models, the engine, and `ops.py`'s small helpers every script uses to read and write tables (`read_frame`, `insert_frame`, `replace_frame`, `already_ingested`, `mark_ingested`). See "Database" below.
 - `backend/app/scrape/` — `scrape_reports.py` saves bulletin PDFs as-is under `data/raw/reports/`; the news scraper and `scrape_holidays.py` parse pages inline and write straight to Postgres (no separate extract step).
 - `backend/app/extract/` — parses those PDFs with `pdfplumber` into the `bulletin_*` tables, idempotently (tracks what it's already ingested in `ingested_reports`).
@@ -355,6 +355,15 @@ uv run python -m app.extract.extract_reports
 2. For each new PDF: inserts rows into `bulletin_prices`, `bulletin_transactions` and
    `bulletin_index`, and records the PDF in `ingested_reports`, all in one transaction. A PDF that
    fails to parse leaves no rows behind and is retried on the next run.
+
+Only stocks listed in `ASSETS` in `backend/app/constants.py` are kept, so when a new stock is
+listed (or one is renamed) after its first bulletins were extracted, add it to `constants.py` and to
+the `assets` table, then extract those bulletins again and rebuild the market tables:
+
+```bash
+uv run python -m app.extract.extract_reports --redo-from 2026-11-16   # deletes rows from that date on, re-extracts
+uv run python -m app.transform.process_market
+```
 
 ### 3. News scraping (`backend/app/scrape/scrape_boursenews.py`)
 

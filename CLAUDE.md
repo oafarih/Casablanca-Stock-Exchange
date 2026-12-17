@@ -82,6 +82,7 @@ network call. Transform tests build small synthetic DataFrames by hand and call 
 ```bash
 python -m app.scrape.scrape_reports      # download daily bulletin PDFs -> data/raw/reports/
 python -m app.extract.extract_reports    # parse PDFs -> bulletin_prices/bulletin_transactions/bulletin_index
+python -m app.extract.extract_reports --redo-from 2026-11-16   # forget and re-extract PDFs from that date on
 python -m app.scrape.scrape_boursenews   # boursenews.ma articles -> news_articles
 python -m app.scrape.scrape_holidays     # market holiday calendar -> holidays
 python -m app.transform.process_market   # normalize daily prices -> market_daily/market_orders
@@ -180,9 +181,14 @@ duplicated-letter variants, since some bulletin PDFs extract text with doubled c
 bulletin parsing breaks, check here first: a renamed company, changed ISIN, or new sector likely
 needs an entry added to one of these dicts rather than a code change in the parser itself.
 
-`SYMBOLS_INDUSTRY` in `constants.py` maps each symbol to an industry (`Banking`, `Insurance`,
-`Real_Estate`, `Other`); it's kept for the upcoming PDF-based fundamentals, since statement layouts
-differ by industry.
+A stock missing from `ASSETS` is silently dropped by the parser, so a new listing or a rename
+needs its `constants.py` entry *and* an `assets` table row (symbol, sector), then
+`python -m app.extract.extract_reports --redo-from YYYY-MM-DD` (which deletes the bulletin rows and
+`ingested_reports` keys from that date on and extracts those PDFs again) and `process_market`.
+`backend/app/db/fix_listings_2026_12.py` is a one-time script that did this for the November 2026
+IPOs (JET ENERGY `NRJ`, LAPROPHAN `LPH`), the upcoming WATEC (`WTC`) and LABEL VIE becoming
+LABEL VIE GROUPE (it keeps its symbol, and its history is renamed in place); it goes in the final
+cleanup.
 
 Every script under `backend/app/scrape`, `backend/app/extract`, and `backend/app/transform` also defines its own
 URLs, file names and other literals as top-of-file constants (table names come from the models,

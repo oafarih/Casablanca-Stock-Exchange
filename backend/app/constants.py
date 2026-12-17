@@ -28,6 +28,7 @@ NAME_CHANGE = {
     "TOTAL MAROC": "TOTALENERGIES MARKETING MAROC",  # changed in 2021-10-26
     "SAHAM ASSURANCE": "SANLAM MAROC",  # changed in 2022-06-24
     "LafargeHolcim Maroc": "Holcim Maroc S.A",  # changed in 2026-06-04
+    "LABEL VIE": "LABEL VIE GROUPE",  # changed in 2026-12-15
 }
 ISIN_CHANGE = {
     "MA0000011835": "MA0000012437",  # changed in 2020-03-23 / BANK OF AFRICA
@@ -39,6 +40,7 @@ ISIN_CHANGE = {
     "MA0000011843": "MA0000012700",  # changed in 2024-10-21 / STOKVIS NORD AFRIQUE
     "MA0000012692": "MA0000012700",  # changed in 2024-10-21 / STOKVIS NORD AFRIQUE
     "MA0000011058": "MA0000012866",  # changed in 2026-07-27 / MANAGEM
+    "MA0000011801": "MA0000012908",  # changed in 2026-12-15 / LABEL VIE GROUPE
 }
 ASSETS = {
     "MA0000010951": "AFRIQUIA GAZ",
@@ -59,7 +61,7 @@ ASSETS = {
     "MA0000012320": "Holcim Maroc S.A",
     "MA0000011488": "ITISSALAT AL-MAGHRIB",
     "MA0000012080": "JET CONTRACTORS",
-    "MA0000011801": "LABEL VIE",
+    "MA0000012908": "LABEL VIE GROUPE",
     "MA0000012031": "LESIEUR CRISTAL",
     "MA0000012866": "MANAGEM",
     "MA0000011462": "RISMA",
@@ -119,6 +121,9 @@ ASSETS = {
     "MA0000011579": "INVOLYS",
     "MA0000012163": "MICRODATA",
     "MA0000012858": "T2S GROUP HOLDING",
+    "MA0000012874": "JET ENERGY",
+    "MA0000012882": "LAPROPHAN",
+    "MA0000012924": "WATEC",
 }
 REMOVED_ASSETS = {
     "MA0000010639": "DIAC SALAF",  # suspended in 2013-03-15 / Judicial liquidation order
@@ -204,84 +209,4 @@ TABLE_TITLES_DAILY = {
         "pphhyyssiioonnoommiiee ddeess ttrraannssaaccttiioonnss\n",
     ],
     "INDEX": ["indices", "iinnddiicceess"],
-}
-# Financials
-SYMBOLS_INDUSTRY = {
-    "ATW": "Banking",
-    "BOA": "Banking",
-    "BCP": "Banking",
-    "CIH": "Banking",
-    "BCI": "Banking",
-    "CDM": "Banking",
-    "CFG": "Banking",
-    "SLF": "Banking",
-    "EQD": "Banking",
-    "SAH": "Insurance",
-    "WAA": "Insurance",
-    "ATL": "Insurance",
-    "AFM": "Insurance",
-    "ADI": "Real_Estate",
-    "ADH": "Real_Estate",
-    "RDS": "Real_Estate",
-    "ARD": "Real_Estate",
-    "BAL": "Real_Estate",
-    "IMO": "Real_Estate",
-    "CAP": "Real_Estate",
-    "MAB": "Real_Estate",
-    "MLE": "Real_Estate",
-    "IAM": "Other",
-    "MSA": "Other",
-    "TQM": "Other",
-    "CMG": "Other",
-    "RIS": "Other",
-    "DHO": "Other",
-    "ZDJ": "Other",
-    "CTM": "Other",
-    "STR": "Other",
-    "MDP": "Other",
-    "AFI": "Other",
-    "ALM": "Other",
-    "CMA": "Other",
-    "COL": "Other",
-    "JET": "Other",
-    "LHM": "Other",
-    "GTM": "Other",
-    "TGC": "Other",
-    "SID": "Other",
-    "MNG": "Other",
-    "CMT": "Other",
-    "SMI": "Other",
-    "REB": "Other",
-    "CRS": "Other",
-    "CSR": "Other",
-    "DRI": "Other",
-    "LES": "Other",
-    "MUT": "Other",
-    "UMR": "Other",
-    "GAZ": "Other",
-    "TMA": "Other",
-    "LBV": "Other",
-    "SNA": "Other",
-    "SRM": "Other",
-    "FBR": "Other",
-    "NKL": "Other",
-    "NEJ": "Other",
-    "ATH": "Other",
-    "AKT": "Other",
-    "VCN": "Other",
-    "SOT": "Other",
-    "PRO": "Other",
-    "SBM": "Other",
-    "OUL": "Other",
-    "DWY": "Other",
-    "DYT": "Other",
-    "HPS": "Other",
-    "INV": "Other",
-    "IBC": "Other",
-    "MIC": "Other",
-    "S2M": "Other",
-    "M2M": "Other",
-    "SNP": "Other",
-    "MOX": "Other",
-    "AGM": "Other",
 }
