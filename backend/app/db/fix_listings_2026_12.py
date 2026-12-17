@@ -40,8 +40,8 @@ def add_listings(conn: Connection) -> list[str]:
 
 @logged
 def rename_label_vie(conn: Connection) -> dict[str, int]:
-    new_name = NAME_CHANGE[OLD_NAME]
-    new_isin = ISIN_CHANGE[OLD_ISIN]
+    new_name = NAME_CHANGE[OLD_NAME][0]
+    new_isin = ISIN_CHANGE[OLD_ISIN][0]
     assets = conn.execute(
         update(Asset)
         .where(or_(Asset.asset == OLD_NAME, and_(Asset.asset == new_name, Asset.symbol != NEW_SYMBOL)))

@@ -132,6 +132,8 @@ class CorporateAction(Base):
     date: Mapped[date] = mapped_column(Date, index=True)
     asset: Mapped[str] = mapped_column(String)
     symbol: Mapped[str | None] = mapped_column(String)
+    current_asset: Mapped[str] = mapped_column(String)
+    current_symbol: Mapped[str | None] = mapped_column(String)
     event_type: Mapped[str] = mapped_column(String)
     related_date: Mapped[dt.date | None] = mapped_column(Date)
     previous_date: Mapped[dt.date | None] = mapped_column(Date)

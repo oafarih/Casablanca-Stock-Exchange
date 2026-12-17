@@ -371,11 +371,12 @@ uv run python -m app.extract.extract_reports
 
 Every stock row in the prices table is kept, listed or not. Its name comes from `ASSETS` or
 `REMOVED_ASSETS` in `backend/app/constants.py` when its ISIN is there, otherwise from the bulletin
-itself (or the ISIN when the bulletin gives none). Transactions are kept for those names and for
-the names in that day's prices. Index names are mapped to today's: the sector indices used to be
-printed without the `MASI ` prefix (`ASSURANCES` is now `MASI ASSURANCES`), and
-`INDEX_NAME_CHANGE` covers other renames (`MSI 20` is now `MASI 20`). Unprefixed sector names are
-ignored in a bulletin that already prints the prefixed ones.
+itself (or the ISIN when the bulletin gives none). Rows whose name starts with `2L`
+(`NON_STOCK_PREFIXES`) aren't stocks and are skipped. Transactions are kept for those names and
+for the names in that day's prices. Index names are mapped to today's: the sector indices used to
+be printed without the `MASI ` prefix (`ASSURANCES` is now `MASI ASSURANCES`) and with `&` where
+they now say `ET`, and `INDEX_NAME_CHANGE` covers other renames (`MSI 20` is now `MASI 20`).
+Unprefixed sector names are ignored in a bulletin that already prints the prefixed ones.
 
 When a new stock is listed (or one is renamed) after its first bulletins were extracted, add it to
 `constants.py` and to the `assets` table, then extract those bulletins again and rebuild the
@@ -431,8 +432,11 @@ value exchanged at the time and `price x quantity` is invariant under the adjust
 
 `get_corporate_actions(df_market)` lists every event the normalization found, one row each, into
 `corporate_actions`: splits, bonus share issues, share exchanges, capital increases and reductions,
-smaller share-count or par-value changes and unclassified ones, plus each stock's first and last
-appearance in the bulletins (`listing`, `delisting`). Each row has the shares outstanding, par value
+smaller share-count or par-value changes and unclassified ones, each stock's first and last
+appearance in the bulletins (`listing`, `delisting`), and the renames and ISIN changes recorded with
+their dates in `constants.py` (`name_change`, `isin_change`). `asset` and `symbol` are the name and
+ticker at the time of the event (LABEL VIE, LBV before 2026-12-15), `current_asset` and
+`current_symbol` today's. Each row has the shares outstanding, par value
 and close before and after, the new shares per old share (`share_ratio`), the factor applied to
 earlier prices in `market_daily` and `market_orders` (`price_factor`), whether the share count went
 back within 5 sessions (`reverted`, likely a bulletin typo), and a plain-English `description`

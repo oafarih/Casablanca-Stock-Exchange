@@ -1,8 +1,11 @@
+from datetime import date
+
 from app.constants import (
     ASSETS,
     ISIN_CHANGE,
     NAME_CHANGE,
     REMOVED_ASSETS,
+    SYMBOL_CHANGE,
     TABLE_TITLES_DAILY,
 )
 
@@ -22,16 +25,22 @@ def test_no_duplicate_asset_names_in_removed_assets():
 
 
 def test_isin_change_targets_are_currently_listed():
-    for old_isin, new_isin in ISIN_CHANGE.items():
+    for old_isin, (new_isin, _) in ISIN_CHANGE.items():
         assert new_isin in ASSETS, f"{old_isin} -> {new_isin}: {new_isin} not in ASSETS"
 
 
 def test_name_change_targets_are_currently_listed_or_renamed_again():
-    all_current_or_past_names = set(ASSETS.values()) | set(NAME_CHANGE.values())
-    for old_name, new_name in NAME_CHANGE.items():
+    all_current_or_past_names = set(ASSETS.values()) | {new for new, _ in NAME_CHANGE.values()}
+    for old_name, (new_name, _) in NAME_CHANGE.items():
         assert new_name in all_current_or_past_names, (
             f"{old_name} -> {new_name} not reachable"
         )
+
+
+def test_change_dates_are_iso_dates():
+    for changes in (NAME_CHANGE, ISIN_CHANGE, SYMBOL_CHANGE):
+        for old, (new, day) in changes.items():
+            assert date.fromisoformat(day), f"{old} -> {new} has no valid date"
 
 
 def test_table_titles_daily_has_expected_sections():

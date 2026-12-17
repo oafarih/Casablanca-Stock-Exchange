@@ -1,6 +1,7 @@
 import argparse
 import datetime as dt
 import re
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ from app.constants import (
     INDEXES,
     ISIN_CHANGE,
     NAME_CHANGE,
+    NON_STOCK_PREFIXES,
     RAW_PATH,
     REMOVED_ASSETS,
     REPORTS_DIR,
@@ -38,7 +40,11 @@ REDO_HELP = "forget the reports dated on or after YYYY-MM-DD and extract them ag
 REDO_ALL_HELP = "forget every report and extract them all again"
 KNOWN_ASSETS = {**REMOVED_ASSETS, **ASSETS}
 KNOWN_NAMES = frozenset(KNOWN_ASSETS.values())
+NAME_REPLACEMENTS = {old: new for old, (new, _) in NAME_CHANGE.items()}
+ISIN_REPLACEMENTS = {old: new for old, (new, _) in ISIN_CHANGE.items()}
 NUMBERED_INDEX = re.compile(r"^(MA?SI 20)\b")
+AMPERSAND = "&"
+AND_WORD = " ET "
 
 
 def get_text(pdf_source) -> dict[int, str]:
@@ -317,11 +323,12 @@ def process_prices(text: str, date: pd.DatetimeIndex) -> pd.DataFrame:
         return pd.DataFrame(columns=_OHLC_FULL_COLS)
 
     df = pd.DataFrame(rows, columns=_OHLC_FULL_COLS)
-    df["asset"] = df["asset"].replace(NAME_CHANGE)
-    df["isin"] = df["isin"].replace(ISIN_CHANGE)
+    df["asset"] = df["asset"].replace(NAME_REPLACEMENTS)
+    df["isin"] = df["isin"].replace(ISIN_REPLACEMENTS)
     df["asset"] = [
         canonical_asset(isin, name) for isin, name in zip(df["isin"], df["asset"])
     ]
+    df = df.loc[~df["asset"].str.startswith(NON_STOCK_PREFIXES)]
 
     for col in _OHLC_FULL_COLS:
         if col not in ("isin", "asset", "sector_abbreviation"):
@@ -411,7 +418,7 @@ def process_transactions(text: str, names: frozenset[str] = KNOWN_NAMES) -> pd.D
         return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
 
     df = pd.DataFrame(rows)
-    df["asset"] = df["asset"].replace(NAME_CHANGE)
+    df["asset"] = df["asset"].replace(NAME_REPLACEMENTS)
     df = df.loc[df["asset"].isin(names)]
 
     for col in ("price", "quantity", "quantity_mad", "number_of_contracts"):
@@ -420,11 +427,21 @@ def process_transactions(text: str, names: frozenset[str] = KNOWN_NAMES) -> pd.D
     return df[_TRANSACTIONS_FULL_COLS]
 
 
+def index_key(name: str) -> str:
+    text = unicodedata.normalize("NFKD", name.upper().replace(AMPERSAND, AND_WORD))
+    return "".join(char for char in text if char.isalnum())
+
+
+INDEX_KEYS = {index_key(name): name for name in INDEXES}
+
+
 def canonical_index(name: str) -> tuple[str, bool]:
     name = " ".join(name.upper().split())
     name = INDEX_NAME_CHANGE.get(name, name)
-    if name not in INDEXES and f"{INDEX_PREFIX}{name}" in INDEXES:
-        return f"{INDEX_PREFIX}{name}", True
+    if index_key(name) in INDEX_KEYS:
+        return INDEX_KEYS[index_key(name)], False
+    if index_key(f"{INDEX_PREFIX}{name}") in INDEX_KEYS:
+        return INDEX_KEYS[index_key(f"{INDEX_PREFIX}{name}")], True
     return name, False
 
 

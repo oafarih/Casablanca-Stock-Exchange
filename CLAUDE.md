@@ -119,12 +119,14 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    already in `ingested_reports` (`pending_keys`), and `extract_one_pdf` writes one PDF's rows and
    its `ingested_reports` row in a single transaction, so a PDF that fails to parse leaves nothing
    behind and is retried next run. Every stock row of the prices table is kept: `canonical_asset`
-   names it from `ASSETS`/`REMOVED_ASSETS` by ISIN, else keeps the bulletin's name (or the ISIN).
+   names it from `ASSETS`/`REMOVED_ASSETS` by ISIN, else keeps the bulletin's name (or the ISIN);
+   rows whose name starts with one of `NON_STOCK_PREFIXES` (`2L`) aren't stocks and are dropped.
    Transactions are kept for those known names plus that day's price names. `canonical_index`
    maps old index names to today's: `INDEX_NAME_CHANGE` (`MSI 20` → `MASI 20`), then the
    `INDEX_PREFIX` (`ASSURANCES` → `MASI ASSURANCES`, for bulletins printed before the sector
-   indices got the prefix); unprefixed sector lines are dropped from a bulletin that already
-   prints prefixed ones.
+   indices got the prefix), matching on `index_key` (`&` read as `ET`, as older bulletins wrote
+   it; case, accents, spaces and punctuation ignored); unprefixed sector lines are dropped from a
+   bulletin that already prints prefixed ones.
 3. **`backend/app/transform/`** — `ProcessMarket` in `process_market.py`. Its `__init__(engine=None)`
    loads `assets`, `bulletin_prices`, `bulletin_transactions` and `bulletin_index` into pandas
    (raising if `assets` is empty) and produces cleaned/joined DataFrames (splits, bonus shares,
@@ -137,8 +139,11 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
      `ProcessMarket.save_corporate_actions()` → `corporate_actions`, built by
      `get_corporate_actions(df_market)` from what `get_market()` kept on the instance
      (`df_daily`, `share_events`, `bonus_events`): one row per split, bonus issue, share exchange,
-     capital increase/reduction, minor (`no_price_effect`) or unclassified (`review`) change, plus
-     `listing`/`delisting` (first/last session in the bulletins), with before/after values,
+     capital increase/reduction, minor (`no_price_effect`) or unclassified (`review`) change,
+     `listing`/`delisting` (first/last session in the bulletins) and `name_change`/`isin_change`
+     (from the dated `NAME_CHANGE`/`ISIN_CHANGE`, for assets in the data). `asset`/`symbol` are
+     the name and ticker at the time (walked back through `NAME_CHANGE`/`SYMBOL_CHANGE`), and
+     `current_asset`/`current_symbol` today's, to join with `market_daily`; with before/after values,
      `share_ratio`, `price_factor` (the adjustment actually applied, from adjusted/raw close) and an
      English `description` written to be read alone (by Omar or an LLM). A bonus issue replaces the
      capital increase the classifier sees on its detachment date. Normalization scales each asset
@@ -193,8 +198,9 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    dependencies into the backend venv or vice versa.
 
 `backend/app/constants.py` is the single source of truth for domain data everything else depends on:
-the paths `ROOT_PATH`/`RAW_PATH`/`REPORTS_DIR`, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), share exchange ratios
-(`SHARE_EXCHANGES`), the current
+the paths `ROOT_PATH`/`RAW_PATH`/`REPORTS_DIR`, official asset name/ISIN/ticker change history
+(`NAME_CHANGE`, `ISIN_CHANGE`, `SYMBOL_CHANGE`, each `old: (new, "YYYY-MM-DD")`, the date being
+data, not a comment), share exchange ratios (`SHARE_EXCHANGES`), the current
 `ASSETS`/`REMOVED_ASSETS` listing, MASI index and sector names (and old index names:
 `INDEX_PREFIX`, `INDEX_NAME_CHANGE`), and the PDF section-title strings
 (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`) parsers match against — including

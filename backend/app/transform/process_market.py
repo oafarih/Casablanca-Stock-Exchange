@@ -1,7 +1,14 @@
 import pandas as pd
 from sqlalchemy import Engine
 
-from app.constants import SHARE_EXCHANGES
+from app.constants import (
+    ASSETS,
+    ISIN_CHANGE,
+    NAME_CHANGE,
+    REMOVED_ASSETS,
+    SHARE_EXCHANGES,
+    SYMBOL_CHANGE,
+)
 from app.db.models import (
     Asset,
     BulletinIndex,
@@ -29,6 +36,16 @@ SHARE_EXCHANGE_EVENT = "share_exchange"
 BONUS_SHARES_EVENT = "bonus_shares"
 LISTING_EVENT = "listing"
 DELISTING_EVENT = "delisting"
+NAME_CHANGE_EVENT = "name_change"
+ISIN_CHANGE_EVENT = "isin_change"
+LISTING_EVENTS = (LISTING_EVENT, DELISTING_EVENT)
+IDENTITY_EVENTS = (NAME_CHANGE_EVENT, ISIN_CHANGE_EVENT)
+
+KNOWN_ASSETS = {**REMOVED_ASSETS, **ASSETS}
+NEXT_NAMES = {old: new for old, (new, _) in NAME_CHANGE.items()}
+PREVIOUS_NAMES = {new: (old, pd.Timestamp(day)) for old, (new, day) in NAME_CHANGE.items()}
+PREVIOUS_SYMBOLS = {new: (old, pd.Timestamp(day)) for old, (new, day) in SYMBOL_CHANGE.items()}
+ONE_DAY = pd.Timedelta(days=1)
 PRICE_ADJUSTING_EVENTS = (SPLIT_EVENT, SHARE_EXCHANGE_EVENT)
 NEW_SHARES_PER_OLD_EVENTS = (SPLIT_EVENT, SHARE_EXCHANGE_EVENT)
 
@@ -38,6 +55,8 @@ ACTION_COLUMNS = [
     "date",
     "asset",
     "symbol",
+    "current_asset",
+    "current_symbol",
     "event_type",
     "related_date",
     "previous_date",
@@ -62,8 +81,8 @@ EVENT_LEADS = {
     ),
     SHARE_EXCHANGE_EVENT: lambda a: (
         f"share exchange (merger or consolidation) declared in SHARE_EXCHANGES in "
-        f"constants.py: {SHARE_EXCHANGES[a.asset][1]} old shares became "
-        f"{SHARE_EXCHANGES[a.asset][2]} new shares, so each old share became "
+        f"constants.py: {SHARE_EXCHANGES[a.current_asset][1]} old shares became "
+        f"{SHARE_EXCHANGES[a.current_asset][2]} new shares, so each old share became "
         f"{_number(a.share_ratio, 4)} new shares."
     ),
     BONUS_SHARES_EVENT: lambda a: (
@@ -110,8 +129,49 @@ def _change(before, after) -> str:
     return f" ({_percent(after / before - 1)})"
 
 
+def _as_of(history: dict, value, day: pd.Timestamp):
+    while value in history and day < history[value][1]:
+        value = history[value][0]
+    return value
+
+
+def _latest_name(name: str) -> str:
+    while name in NEXT_NAMES:
+        name = NEXT_NAMES[name]
+    return name
+
+
+def _name_and_symbol(name: str, symbol) -> str:
+    return f"{name} ({symbol})" if isinstance(symbol, str) else name
+
+
 def _asset_label(action) -> str:
-    return f"{action.asset} ({action.symbol})" if isinstance(action.symbol, str) else action.asset
+    label = _name_and_symbol(action.asset, action.symbol)
+    if (action.asset, action.symbol) == (action.current_asset, action.current_symbol):
+        return label
+    current = _name_and_symbol(action.current_asset, action.current_symbol)
+    return f"{label}, known today as {current}"
+
+
+def _describe_name_change(action) -> str:
+    old_symbol = _as_of(PREVIOUS_SYMBOLS, action.current_symbol, action.date - ONE_DAY)
+    renamed = (
+        f"{_asset_label(action)}: renamed from {_name_and_symbol(action.old_value, old_symbol)} "
+        f"to {_name_and_symbol(action.new_value, action.symbol)} on {_day(action.date)}"
+    )
+    return (
+        f"{renamed}, as recorded in NAME_CHANGE in constants.py. Bulletins before that date "
+        f"list it as {action.old_value}; the extraction maps that name to the current one, so "
+        f"its history is a single series."
+    )
+
+
+def _describe_isin_change(action) -> str:
+    return (
+        f"{_asset_label(action)}: ISIN changed from {action.old_value} to {action.new_value} on "
+        f"{_day(action.date)}, as recorded in ISIN_CHANGE in constants.py. The extraction maps "
+        f"the old ISIN to the new one, so its history is a single series."
+    )
 
 
 def _describe_listing(action) -> str:
@@ -177,12 +237,16 @@ def _describe_change(action) -> str:
     return " ".join(parts)
 
 
+ACTION_DESCRIPTIONS = {
+    LISTING_EVENT: _describe_listing,
+    DELISTING_EVENT: _describe_delisting,
+    NAME_CHANGE_EVENT: _describe_name_change,
+    ISIN_CHANGE_EVENT: _describe_isin_change,
+}
+
+
 def _describe_action(action) -> str:
-    if action.event_type == LISTING_EVENT:
-        return _describe_listing(action)
-    if action.event_type == DELISTING_EVENT:
-        return _describe_delisting(action)
-    return _describe_change(action)
+    return ACTION_DESCRIPTIONS.get(action.event_type, _describe_change)(action)
 
 
 class ProcessMarket:
@@ -672,16 +736,33 @@ class ProcessMarket:
         return pd.concat([listings, delistings], ignore_index=True)
 
     @staticmethod
+    def _identity_actions(daily: pd.DataFrame) -> pd.DataFrame:
+        changes = [
+            (NAME_CHANGE_EVENT, _latest_name(new), old, new, day)
+            for old, (new, day) in NAME_CHANGE.items()
+        ] + [
+            (ISIN_CHANGE_EVENT, _latest_name(KNOWN_ASSETS[new]), old, new, day)
+            for old, (new, day) in ISIN_CHANGE.items()
+            if new in KNOWN_ASSETS
+        ]
+        actions = pd.DataFrame(
+            changes, columns=["event_type", "asset", "old_value", "new_value", "date"]
+        )
+        actions["date"] = pd.to_datetime(actions["date"])
+        return actions.loc[actions["asset"].isin(set(daily["asset"]))]
+
+    @staticmethod
     def _fill_action_values(actions: pd.DataFrame) -> pd.DataFrame:
-        listing = actions["event_type"].isin([LISTING_EVENT, DELISTING_EVENT])
+        identity = actions["event_type"].isin(IDENTITY_EVENTS)
+        listing = actions["event_type"].isin(LISTING_EVENTS) | identity
         bonus = actions["event_type"] == BONUS_SHARES_EVENT
         per_old_share = actions["event_type"].isin(NEW_SHARES_PER_OLD_EVENTS)
 
-        actions["par_value_after"] = actions["par_value"]
+        actions["par_value_after"] = actions["par_value"].where(~identity)
         actions["shares_after"] = actions["number_of_shares"].where(
             ~bonus, actions.get("new_shares")
-        )
-        actions["close_after"] = actions["close"]
+        ).where(~identity)
+        actions["close_after"] = actions["close"].where(~identity)
         for before, previous in (
             ("par_value_before", "previous_par_value"),
             ("shares_before", "previous_number_of_shares"),
@@ -712,6 +793,7 @@ class ProcessMarket:
                     self._share_change_actions(bonus),
                     bonus,
                     self._listing_actions(daily),
+                    self._identity_actions(daily),
                 )
                 if not frame.empty
             ],
@@ -723,12 +805,24 @@ class ProcessMarket:
         for col in ("split_ratio", "actual_ratio", "new_shares", "implied_ratio", "close_pct"):
             actions[col] = pd.to_numeric(actions.get(col), errors="coerce")
         actions["related_date"] = pd.to_datetime(actions.get("related_date"))
-        if "reverted" not in actions:
-            actions["reverted"] = None
+        for col in ("reverted", "old_value", "new_value"):
+            if col not in actions:
+                actions[col] = None
         actions = actions.drop(columns=["symbol"], errors="ignore").merge(
             daily, on=["asset", "date"], how="left"
         )
         actions = self._fill_action_values(actions)
+        symbols = daily.groupby("asset")["symbol"].last()
+        actions["current_asset"] = actions["asset"]
+        actions["current_symbol"] = actions["symbol"].fillna(actions["asset"].map(symbols))
+        actions["asset"] = [
+            _as_of(PREVIOUS_NAMES, name, day)
+            for name, day in zip(actions["current_asset"], actions["date"])
+        ]
+        actions["symbol"] = [
+            _as_of(PREVIOUS_SYMBOLS, symbol, day)
+            for symbol, day in zip(actions["current_symbol"], actions["date"])
+        ]
         actions["reverted"] = actions["reverted"].astype(object).where(
             actions["reverted"].notna(), None
         )

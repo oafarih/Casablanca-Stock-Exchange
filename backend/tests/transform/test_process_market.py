@@ -646,9 +646,10 @@ def test_get_corporate_actions_records_bonus_shares_instead_of_a_capital_increas
     assert bonus["share_ratio"] == pytest.approx(1.2)
     assert bonus["price_factor"] == pytest.approx(1 / 1.2)
     assert "fell 16.67%" in bonus["description"]
-    assert actions.loc[actions["asset"] == "ATTIJARIWAFA BANK", "event_type"].tolist() == [
-        "bonus_shares"
+    on_detachment = actions[
+        (actions["asset"] == "ATTIJARIWAFA BANK") & (actions["date"] == pd.Timestamp(DATES[1]))
     ]
+    assert on_detachment["event_type"].tolist() == ["bonus_shares"]
 
 
 def test_get_corporate_actions_leaves_out_assets_without_events(process_market):
@@ -658,6 +659,8 @@ def test_get_corporate_actions_leaves_out_assets_without_events(process_market):
         "date",
         "asset",
         "symbol",
+        "current_asset",
+        "current_symbol",
         "event_type",
         "related_date",
         "previous_date",
@@ -711,6 +714,42 @@ def test_get_market_adjusts_assets_that_left_before_the_last_session(process_mar
     assert _closes(df, "AUTO HALL") == [100.0, 105.0]
 
 
+def test_get_corporate_actions_records_isin_changes_of_assets_in_the_data(process_market):
+    actions = _actions(process_market)
+    change = _action(actions, "ATTIJARIWAFA BANK", "isin_change")
+
+    assert change["date"] == pd.Timestamp("2020-07-22")
+    assert change["symbol"] == "ATW"
+    assert pd.isna(change["close_after"]) and pd.isna(change["price_factor"])
+    assert "from MA0000011926 to MA0000012445 on 2020-07-22" in change["description"]
+    assert "name_change" not in set(actions["event_type"])
+
+
+def test_get_corporate_actions_records_the_rename_with_the_ticker_change(exchange_market):
+    rename = _action(_actions(exchange_market), "LABEL VIE GROUPE", "name_change")
+
+    assert rename["date"] == pd.Timestamp("2026-12-15")
+    assert "renamed from LABEL VIE (LBV) to LABEL VIE GROUPE (LBG)" in rename["description"]
+
+
+def test_get_corporate_actions_uses_the_name_and_symbol_of_the_time(
+        exchange_market, monkeypatch
+    ):
+    monkeypatch.setattr("app.transform.process_market.SHARE_EXCHANGES", {})
+    old_dates = {day: f"2017-10-{6 + i:02d}" for i, day in enumerate(EXCHANGE_DATES)}
+    for name in ("df_prices", "df_transactions"):
+        getattr(exchange_market, name)["date"] = getattr(exchange_market, name)["date"].map(
+            old_dates
+        )
+    reduction = _action(_actions(exchange_market), "LABEL VIE", "capital_reduction")
+
+    assert reduction["symbol"] == "LBV"
+    assert (reduction["current_asset"], reduction["current_symbol"]) == ("LABEL VIE GROUPE", "LBG")
+    assert reduction["description"].startswith(
+        "LABEL VIE (LBV), known today as LABEL VIE GROUPE (LBG), 2017-10-07: capital reduction."
+    )
+
+
 @pytest.mark.postgres
 def test_save_corporate_actions_replaces_corporate_actions(process_market, pg_engine):
     process_market.engine = pg_engine
@@ -724,8 +763,9 @@ def test_save_corporate_actions_replaces_corporate_actions(process_market, pg_en
             select(CorporateAction.asset, CorporateAction.event_type, CorporateAction.related_date)
             .order_by(CorporateAction.asset)
         ).all()
-    assert [tuple(row) for row in rows] == [
+    assert sorted(tuple(row) for row in rows) == [
         ("ATTIJARIWAFA BANK", "bonus_shares", dt.date.fromisoformat(DATES[2])),
+        ("ATTIJARIWAFA BANK", "isin_change", None),
         ("AUTO HALL", "split", None),
     ]
 

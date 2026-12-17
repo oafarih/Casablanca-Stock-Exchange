@@ -119,6 +119,12 @@ def test_process_prices_names_removed_assets_from_the_constants():
     assert df[["isin", "asset"]].values.tolist() == [["MA0000010803", "SAMIR"]]
 
 
+def test_process_prices_skips_rows_that_are_not_stocks():
+    date = pd.to_datetime("2025-01-15")
+    line = "1000000 100 PEG MA0000019998 2LCASH FUND 1 000,00 T 999,00 1 001,00\n"
+    assert process_prices(line, date).empty
+
+
 def test_canonical_asset_falls_back_to_the_isin_without_a_name():
     assert canonical_asset("MA0000019999", "") == "MA0000019999"
     assert canonical_asset("MA0000010951", "AFRIQUIA") == "AFRIQUIA GAZ"
@@ -235,10 +241,30 @@ def test_process_index_ignores_unprefixed_sector_lines_once_prefixed_names_appea
     assert df["asset"].tolist() == ["MASI ASSURANCES"]
 
 
+def test_process_index_reads_ampersands_as_et():
+    text = (
+        "SYLVICULTURE & PAPIER 1 234,56 0,50 %\n"
+        "BATIMENT & MATERIAUX DE CONSTRUCTION 2 345,67 -0,10 %\n"
+    )
+    assert process_index(text)["asset"].tolist() == [
+        "MASI SYLVICULTURE ET PAPIER",
+        "MASI BATIMENT ET MATERIAUX DE CONSTRUCTION",
+    ]
+
+
+def test_process_index_keeps_prefixed_names_written_with_an_ampersand():
+    text = "MASI SYLVICULTURE & PAPIER 1 234,56 0,50 %\nBANQUES 99 999 999 25,10 %\n"
+    assert process_index(text)["asset"].tolist() == ["MASI SYLVICULTURE ET PAPIER"]
+
+
 def test_canonical_index_normalizes_case_and_spaces():
     assert canonical_index("masi   20") == ("MASI 20", False)
     assert canonical_index("Assurances") == ("MASI ASSURANCES", True)
     assert canonical_index("MADEX") == ("MADEX", False)
+    assert canonical_index("Ingenieries & Biens d'Equipement Industriels") == (
+        "MASI INGENIERIES ET BIENS D’EQUIPEMENT INDUSTRIELS",
+        True,
+    )
 
 
 def test_process_index_ignores_non_index_lines():
