@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Python data toolkit for **Bourse de Casablanca** (Casablanca Stock Exchange). It scrapes official
-PDF bulletins, TradingView OHLCV and boursenews.ma articles, extracts them into DuckDB warehouses, and
+PDF bulletins and boursenews.ma articles, extracts them into DuckDB warehouses, and
 normalizes/transforms the result into analysis-ready dataframes. Everything is driven by object
 storage (S3-compatible), not local files — see "Storage backend" below before touching any script.
 
@@ -15,10 +15,11 @@ The repo is being migrated, one PR per step, to a frontend → backend → datab
 TypeScript + Vite frontend, a FastAPI backend (read API plus an ingestion worker with a simple
 scheduler replacing Dagster), and PostgreSQL replacing the DuckDB-on-buckets warehouses, with raw
 files in a local folder. Data scope is exactly three components: (1) prices — OHLC + transactions
-from the daily bulletins, with TradingView OHLCV only as a per-`(symbol, date)` fallback; (2)
+from the daily bulletins only; (2)
 fundamentals — the owner's own financial-statement PDFs, with labeled pages/bboxes extracted by a
-vision model; (3) news — boursenews.ma only. TradingView fundamentals and Le Boursier news were
-removed and must not come back. Step 1 (done) moved `backend/app/` → `backend/app/` and `tests/` →
+vision model; (3) news — boursenews.ma only. TradingView (OHLCV via `tvdatafeed`, which is no longer public, and
+fundamentals), the live-market quotes and Le Boursier news were removed; don't bring them back
+unless the owner asks (they're recoverable from git history). Step 1 moved `src` → `backend/app/` and `tests/` →
 `backend/tests/`; everything described below is still the current, pre-Postgres behavior.
 
 ## Setup & commands
@@ -55,9 +56,7 @@ pull). CI (`.github/workflows/ci.yml`) runs lint + tests on push/PR to
 ```bash
 python -m app.scrape.scrape_reports      # download daily bulletin PDFs -> cse-scraped
 python -m app.extract.extract_reports    # parse PDFs -> reports.duckdb -> cse-extracted
-python -m app.scrape.scrape_ohlcv        # TradingView OHLCV -> ohlcv.duckdb -> cse-ready
 python -m app.scrape.scrape_boursenews   # boursenews.ma articles -> boursenews.duckdb -> cse-scraped
-python -m app.scrape.scrape_live_market  # live quotes + transactions -> live_market.duckdb -> cse-scraped
 python -m app.scrape.scrape_holidays     # market holiday calendar -> holidays.duckdb -> cse-scraped
 python -m app.transform.process_market      # normalize daily prices -> market.duckdb -> cse-ready
 ```
@@ -81,30 +80,13 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    inline and stores the result directly as a DuckDB warehouse (`boursenews.duckdb`, table
    `articles` plus an `_ingested_articles` tracking table) under `news/`, since there's no
    separate raw-then-extract step for scraped HTML. `scrape_reports.py` has no DuckDB warehouse
-   at all and dedups purely via `object_exists()`/re-upload; `scrape_ohlcv.py` dedups
-   incrementally per `(Symbol, Date)` directly against its own fact tables (`fact_stock`,
-   `fact_index`) — neither uses the `_ingested_*` pattern. `scrape_live_market.py` also
-   parses inline rather than doing a separate extract step: both `https://www.casablanca-bourse.com/live-market/actions/`
-   and `.../transactions` embed their full data as JSON in a `drupalSettings` script tag on a
-   plain GET (no browser, no pagination — the "many pages" on the transactions page is a
-   client-side pager over data that's already all loaded in one request), which it parses into
-   `live_market.duckdb` (`live/live_market.duckdb` under `cse-scraped`), filtering both tables to
-   symbols present in `cse-ready/info.csv` (`type == "stock"`, via `scrape_ohlcv.py`'s
-   `load_info_csv()`). Its two tables don't share a storage model: `fact_live_actions` is a pure
-   time-series append (`scraped_at` per run, captured in `Africa/Casablanca` local time rather
-   than UTC so it lines up with the exchange's own trading-hours clock — no dedup — each run is a
-   new intraday snapshot), while `fact_live_transactions` deletes and re-inserts each day's rows
-   on every run (like
-   `scrape_ohlcv.py`'s `upsert_symbol_data`) rather than deduping per-trade, since individual
-   trades carry no unique ID and genuinely identical fills (same symbol/price/quantity/timestamp)
-   are common enough in the raw data that a composite key would silently drop real trades.
-   `scrape_holidays.py` follows the same embedded-JSON, no-extract-step pattern for
-   `https://www.casablanca-bourse.com/market-data/jours-feries` (`drupalSettings.boursenova.holidays`)
-   into `fact_holidays` in `holidays.duckdb` (`holidays/holidays.duckdb` under `cse-scraped`). The
+   at all and dedups purely via `object_exists()`/re-upload, without the `_ingested_*` pattern.
+   `scrape_holidays.py` also parses inline, with no extract step: a plain GET of
+   `https://www.casablanca-bourse.com/market-data/jours-feries` embeds the calendar as JSON in a
+   `drupalSettings` script tag (`drupalSettings.boursenova.holidays`), which it parses into `fact_holidays` in `holidays.duckdb` (`holidays/holidays.duckdb` under `cse-scraped`). The
    page only ever exposes the current year's calendar (no year query param support — tested and
    confirmed), and lunar-holiday dates start `is_confirmed: false` and get confirmed later in the
-   year, so each run deletes that year's existing rows and re-inserts the fresh batch, same
-   per-period-replace pattern as `fact_live_transactions`, just scoped by year — this preserves
+   year, so each run deletes that year's existing rows and re-inserts the fresh batch, scoped by year — this preserves
    prior years' rows collected by earlier runs rather than overwriting the whole table.
 2. **`backend/app/extract/`** — parses raw bulletin PDFs (`pdfplumber`) into typed DuckDB fact tables.
    Idempotent: `extract_reports.py` tracks what it has already ingested in `_ingested_reports`, via the shared `ensure_ingested_table`/
@@ -136,26 +118,20 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    `@asset` per script, each just calling that script's `main()`; `deps=` on the asset encodes the
    real dependency graph (`extract_reports` on `scrape_reports`, `process_market` on
    `extract_reports`) — not the flat execution order the schedules
-   happen to run in. `definitions.py` groups those into three jobs, each on a `ScheduleDefinition`
+   happen to run in. `definitions.py` groups those into two jobs, each on a `ScheduleDefinition`
    in `Africa/Casablanca` time, all `DefaultScheduleStatus.RUNNING`:
-   - `daily_pipeline` (the 5 daily assets — `scrape_live_market` and `scrape_holidays` are
-     deliberately not among them), on `daily_schedule` at `0 18 * * *`.
+   - `daily_pipeline` (the 4 daily assets — `scrape_holidays` is deliberately not among
+     them), on `daily_schedule` at `0 18 * * *`.
    - `monthly_pipeline` (`scrape_holidays` alone, monthly since the exchange only ever publishes
      one calendar per year), on `monthly_schedule` at `0 0 1 * *`.
-   - `live_pipeline` (`scrape_live_market` alone), on `live_schedule` at `*/15 * * * *` — ticks
-     every 15 minutes all day, every day.
-   `daily_schedule` and `live_schedule` both pass `should_execute=` (a `ScheduleDefinition`
-   parameter, not a cron feature) pointing at `should_run_daily`/`should_run_live` in the new
+   `daily_schedule` passes `should_execute=` (a `ScheduleDefinition`
+   parameter, not a cron feature) pointing at `should_run_daily` in
    `backend/app/orchestration/schedule_utils.py`, since cron alone can't express "skip on the exchange's
    holiday dates" (it also handles weekends, though a plain `1-5` day-of-week cron field could
    have done that part alone — keeping both checks in one Python predicate avoids splitting the
    "is this a trading day" logic between cron syntax and code). `is_trading_day(day,
-   holiday_dates)` is the shared predicate (weekday `< 5` and not in the holiday set);
-   `should_run_live` additionally requires `context.scheduled_execution_time` to fall within
-   `10:00–15:45` — the exchange's real trading hours are `09:30`–`15:30`, but the live-market
-   feed itself runs ~15 minutes delayed, so this window adds a 30-minute buffer before open and a
-   15-minute buffer after close (covering the delay plus late post-close corrections) rather than
-   matching the trading hours exactly. Both read `context.scheduled_execution_time` (the tick's nominal time, not
+   holiday_dates)` is the predicate (weekday `< 5` and not in the holiday set). It reads
+   `context.scheduled_execution_time` (the tick's nominal time, not
    wall-clock `datetime.now()`, so evaluation is deterministic) and call `get_holiday_dates()`,
    which pulls `holidays.duckdb` (a no-op once cached locally, same as every other
    `pull_warehouse()` call) and reads `fact_holidays` — an empty set, not an error, if that
@@ -167,8 +143,8 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    entirely separate from `backend/pyproject.toml`/`backend/.venv` — never install its
    dependencies into the backend venv or vice versa. It will be replaced by the React frontend. It never reads object storage or a warehouse
    live: `web/sync/sync_warehouses.py` downloads read-only local snapshots into `web/data/`
-   (`info.csv`/`market.duckdb`/`ohlcv.duckdb` from `cse-ready`, `holidays.duckdb` from `cse-scraped/holidays/`, or
-   just `live_market.duckdb` from `cse-scraped/live/` with `--live-only`), and `web/app/data.py`
+   (`info.csv`/`market.duckdb`/`ohlcv.duckdb` from `cse-ready` — `ohlcv.duckdb` is a leftover of the
+   removed TradingView scraper — and `holidays.duckdb` from `cse-scraped/holidays/`), and `web/app/data.py`
    loads those local files into module-level pandas DataFrames once at import — so a running
    `reflex run` process needs restarting after a fresh sync to see new data; there's no live query
    per page load. See "Web dashboard" in README.md for the app's internal layout
@@ -203,9 +179,9 @@ restarts/rebuilds. Three buckets, each versioned:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw bulletin PDFs under `reports/` (immutable source of truth), plus `news/boursenews.duckdb` — scraped news articles — `live/live_market.duckdb` (`fact_live_actions`, `fact_live_transactions`) from `scrape_live_market.py`, and `holidays/holidays.duckdb` (`fact_holidays`) from `scrape_holidays.py`. |
+| `cse-scraped` | Raw bulletin PDFs under `reports/` (immutable source of truth), plus `news/boursenews.duckdb` — scraped news articles, and `holidays/holidays.duckdb` (`fact_holidays`) from `scrape_holidays.py`. |
 | `cse-extracted` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated extraction from daily PDFs. |
-| `cse-ready` | `ohlcv.duckdb` (`fact_stock`, `fact_index`), `info.csv` (symbol manifest driving `scrape_ohlcv.py`), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`). |
+| `cse-ready` | `info.csv` (symbol manifest `process_market.py` reads), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`). |
 
 `data/` is gitignored entirely — `data/warehouse/`, `data/buckets/`, `data/dagster_home/` are all
 local working state, not committed. A fresh clone needs
@@ -217,21 +193,11 @@ more likely to surface as "why is my data empty" than as an explicit error — c
 ### Orchestration
 
 `docker compose up -d --build` also brings up `dagster-webserver` (UI on `localhost:3000`) and
-`dagster-daemon` (evaluates the three schedules and actually launches runs — the webserver alone
+`dagster-daemon` (evaluates the two schedules and actually launches runs — the webserver alone
 doesn't). Both build from `backend/Dockerfile` (`python:3.12-slim` + `uv sync --no-dev`, no browser),
 with the repo root as build context and `WORKDIR /app/backend`, so `ROOT_PATH` resolves to `/app`
 and the `./data/warehouse:/app/data/warehouse` bind mount lines up. Both depend on `buckets-init`
 finishing successfully.
-
-`tvdatafeed` (a `scrape_ohlcv.py` dependency) isn't on PyPI, so it's pinned in `backend/pyproject.toml` as
-a git dependency; `uv sync --no-dev` in the `Dockerfile` has to clone that commit from GitHub
-during the image build. On networks that break git's protocol v2 ref negotiation (which needs a
-follow-up POST after the initial GET — some routers/firewalls interfere with this while leaving
-plain GETs alone), that clone fails with `fatal: could not read Username for
-'https://github.com': terminal prompts disabled` even though the repo is public. The `Dockerfile`
-works around this with `git config --global protocol.version 1` right before `uv sync --no-dev`,
-forcing the older, single-GET protocol; if you hit the same error running `uv sync` on the host
-directly, the same fix applies there: `git config --global protocol.version 1`.
 
 Both containers get `BUCKETS_ENDPOINT` overridden to `http://buckets:9000` in
 `docker-compose.yml` (`.env`'s `http://localhost:9000` only resolves for scripts run on the host)

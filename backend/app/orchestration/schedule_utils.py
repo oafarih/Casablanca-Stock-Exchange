@@ -1,4 +1,4 @@
-from datetime import date, time
+from datetime import date
 from zoneinfo import ZoneInfo
 
 import duckdb
@@ -10,8 +10,6 @@ from app.storage.client import get_client
 from app.storage.warehouse import pull_warehouse
 
 CASABLANCA_TZ = ZoneInfo("Africa/Casablanca")
-LIVE_MARKET_START = time(10, 0)
-LIVE_MARKET_END = time(15, 45)
 
 
 def get_holiday_dates(client) -> set[date]:
@@ -34,10 +32,3 @@ def is_trading_day(day: date, holiday_dates: set[date]) -> bool:
 def should_run_daily(context) -> bool:
     today = context.scheduled_execution_time.astimezone(CASABLANCA_TZ).date()
     return is_trading_day(today, get_holiday_dates(get_client()))
-
-
-def should_run_live(context) -> bool:
-    now = context.scheduled_execution_time.astimezone(CASABLANCA_TZ)
-    if not is_trading_day(now.date(), get_holiday_dates(get_client())):
-        return False
-    return LIVE_MARKET_START <= now.time() <= LIVE_MARKET_END

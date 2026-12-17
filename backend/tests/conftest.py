@@ -7,8 +7,6 @@ import app.extract.extract_reports as extract_reports_module
 import app.orchestration.schedule_utils as schedule_utils_module
 import app.scrape.scrape_boursenews as scrape_boursenews_module
 import app.scrape.scrape_holidays as scrape_holidays_module
-import app.scrape.scrape_live_market as scrape_live_market_module
-import app.scrape.scrape_ohlcv as scrape_ohlcv_module
 import app.storage.client as client_module
 import app.storage.warehouse as warehouse_module
 import app.transform.process_market as process_market_module
@@ -19,8 +17,6 @@ ROOT_PATH_MODULES = (
     schedule_utils_module,
     scrape_boursenews_module,
     scrape_holidays_module,
-    scrape_live_market_module,
-    scrape_ohlcv_module,
     extract_reports_module,
     process_market_module,
 )

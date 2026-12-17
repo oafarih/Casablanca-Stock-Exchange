@@ -1,4 +1,3 @@
-import argparse
 import logging
 import sys
 from pathlib import Path
@@ -25,10 +24,6 @@ FULL_SYNC_FILES = [
     (BUCKET_READY, "market.duckdb", "market.duckdb"),
     (BUCKET_READY, "ohlcv.duckdb", "ohlcv.duckdb"),
     (BUCKET_SCRAPED, "holidays/holidays.duckdb", "holidays.duckdb"),
-]
-
-LIVE_SYNC_FILES = [
-    (BUCKET_SCRAPED, "live/live_market.duckdb", "live_market.duckdb"),
 ]
 
 logger = logging.getLogger(__name__)
@@ -62,31 +57,9 @@ def sync_full(client) -> None:
     write_constant_seed(ISIN_CHANGE, ["old_isin", "new_isin"], "isin_changes.csv")
 
 
-def sync_live(client) -> None:
-    for bucket, key, local_name in LIVE_SYNC_FILES:
-        download_fresh(client, bucket, key, local_name)
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Refresh the local warehouse copies this app reads from."
-    )
-    parser.add_argument(
-        "--live-only",
-        action="store_true",
-        help="Only sync live_market.duckdb (for the every-15-minutes trading-hours cadence).",
-    )
-    return parser.parse_args()
-
-
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    args = parse_args()
-    client = get_client()
-    if args.live_only:
-        sync_live(client)
-    else:
-        sync_full(client)
+    sync_full(get_client())
 
 
 if __name__ == "__main__":

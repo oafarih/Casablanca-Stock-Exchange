@@ -7,7 +7,6 @@ from app.orchestration.schedule_utils import (
     get_holiday_dates,
     is_trading_day,
     should_run_daily,
-    should_run_live,
 )
 from app.scrape.scrape_holidays import (
     FACT_HOLIDAYS,
@@ -90,50 +89,3 @@ def test_should_run_daily_skips_holiday(s3_client, warehouse_path, monkeypatch):
     _write_holidays(warehouse_path, [date(2026, 9, 7)])
     context = FakeContext(datetime(2026, 9, 7, 18, 0, tzinfo=CASABLANCA_TZ))
     assert should_run_daily(context) is False
-
-
-def test_should_run_live_within_window_on_trading_day(
-        s3_client, warehouse_path, monkeypatch
-    ):
-    monkeypatch.setattr(
-        "app.orchestration.schedule_utils.get_client", lambda: s3_client
-    )
-    context = FakeContext(datetime(2026, 9, 7, 12, 0, tzinfo=CASABLANCA_TZ))
-    assert should_run_live(context) is True
-
-
-def test_should_run_live_at_window_boundaries(s3_client, warehouse_path, monkeypatch):
-    monkeypatch.setattr(
-        "app.orchestration.schedule_utils.get_client", lambda: s3_client
-    )
-    start = FakeContext(datetime(2026, 9, 7, 10, 0, tzinfo=CASABLANCA_TZ))
-    end = FakeContext(datetime(2026, 9, 7, 15, 45, tzinfo=CASABLANCA_TZ))
-    assert should_run_live(start) is True
-    assert should_run_live(end) is True
-
-
-def test_should_run_live_outside_window(s3_client, warehouse_path, monkeypatch):
-    monkeypatch.setattr(
-        "app.orchestration.schedule_utils.get_client", lambda: s3_client
-    )
-    before = FakeContext(datetime(2026, 9, 7, 9, 45, tzinfo=CASABLANCA_TZ))
-    after = FakeContext(datetime(2026, 9, 7, 16, 0, tzinfo=CASABLANCA_TZ))
-    assert should_run_live(before) is False
-    assert should_run_live(after) is False
-
-
-def test_should_run_live_skips_weekend(s3_client, warehouse_path, monkeypatch):
-    monkeypatch.setattr(
-        "app.orchestration.schedule_utils.get_client", lambda: s3_client
-    )
-    context = FakeContext(datetime(2026, 9, 5, 12, 0, tzinfo=CASABLANCA_TZ))
-    assert should_run_live(context) is False
-
-
-def test_should_run_live_skips_holiday(s3_client, warehouse_path, monkeypatch):
-    monkeypatch.setattr(
-        "app.orchestration.schedule_utils.get_client", lambda: s3_client
-    )
-    _write_holidays(warehouse_path, [date(2026, 9, 7)])
-    context = FakeContext(datetime(2026, 9, 7, 12, 0, tzinfo=CASABLANCA_TZ))
-    assert should_run_live(context) is False
