@@ -26,6 +26,8 @@ logger.add(
 
 
 def _describe(value) -> str:
+    if isinstance(value, type):
+        return value.__name__
     if value is None or isinstance(value, SIMPLE_TYPES):
         text = repr(value)
         return text if len(text) <= 80 else text[:77] + "..."

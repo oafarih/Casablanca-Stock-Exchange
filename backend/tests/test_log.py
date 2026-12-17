@@ -60,3 +60,15 @@ def test_logged_summarizes_collections_and_objects(messages):
     make([1, 2, 3])
     assert "make(list[3])" in messages[0]
     assert messages[1].rstrip().endswith("-> dict[2]")
+
+
+def test_logged_shows_class_arguments_by_name(messages):
+    class Prices:
+        pass
+
+    @logged
+    def count(model):
+        return 3
+
+    count(Prices)
+    assert "count(Prices)" in messages[0]
