@@ -8,25 +8,22 @@ import pandas as pd
 APP_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = APP_DIR.parent
 
-sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT / "backend"))
 
-from src.constants import (
-    BUCKET_EXTRACTED,
+from app.constants import (
     BUCKET_READY,
     BUCKET_SCRAPED,
     ISIN_CHANGE,
     NAME_CHANGE,
 )
-from src.storage.client import get_client, object_exists
+from app.storage.client import get_client, object_exists
 
 APP_DATA_DIR = APP_DIR / "data"
 
 FULL_SYNC_FILES = [
     (BUCKET_READY, "info.csv", "info.csv"),
     (BUCKET_READY, "market.duckdb", "market.duckdb"),
-    (BUCKET_READY, "fundamental.duckdb", "fundamental.duckdb"),
     (BUCKET_READY, "ohlcv.duckdb", "ohlcv.duckdb"),
-    (BUCKET_EXTRACTED, "financials.duckdb", "financials.duckdb"),
     (BUCKET_SCRAPED, "holidays/holidays.duckdb", "holidays.duckdb"),
 ]
 

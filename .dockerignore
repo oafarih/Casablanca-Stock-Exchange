@@ -1,5 +1,6 @@
 # Virtual environments
 .venv/
+backend/.venv/
 .python-version
 uv.lock
 
@@ -18,7 +19,8 @@ wheels/
 data/
 
 # Not needed in the image
-tests/
+backend/tests/
+web/
 
 # Test/lint artifacts
 .pytest_cache/

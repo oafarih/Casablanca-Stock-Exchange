@@ -5,15 +5,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 Python data toolkit for **Bourse de Casablanca** (Casablanca Stock Exchange). It scrapes official
-PDF bulletins and TradingView data, extracts them into DuckDB warehouses, and normalizes/transforms
-the result into analysis-ready dataframes. Everything is driven by object storage (S3-compatible),
-not local files — see "Storage backend" below before touching any script.
+PDF bulletins, TradingView OHLCV and boursenews.ma articles, extracts them into DuckDB warehouses, and
+normalizes/transforms the result into analysis-ready dataframes. Everything is driven by object
+storage (S3-compatible), not local files — see "Storage backend" below before touching any script.
+
+## Restructure in progress
+
+The repo is being migrated, one PR per step, to a frontend → backend → database design: a React +
+TypeScript + Vite frontend, a FastAPI backend (read API plus an ingestion worker with a simple
+scheduler replacing Dagster), and PostgreSQL replacing the DuckDB-on-buckets warehouses, with raw
+files in a local folder. Data scope is exactly three components: (1) prices — OHLC + transactions
+from the daily bulletins, with TradingView OHLCV only as a per-`(symbol, date)` fallback; (2)
+fundamentals — the owner's own financial-statement PDFs, with labeled pages/bboxes extracted by a
+vision model; (3) news — boursenews.ma only. TradingView fundamentals and Le Boursier news were
+removed and must not come back. Step 1 (done) moved `backend/app/` → `backend/app/` and `tests/` →
+`backend/tests/`; everything described below is still the current, pre-Postgres behavior.
 
 ## Setup & commands
 
 ```bash
+cd backend                    # all backend commands run from here; .env, data/ and logs/ stay at the repo root
 uv sync                       # install deps from pyproject.toml / uv.lock (Python >=3.12)
-docker compose up -d --build  # bring up the object store + Dagster (required before running any scrape/extract/transform script)
+docker compose up -d --build  # (from the repo root) bring up the object store + Dagster (required before running any scrape/extract/transform script)
 uv run pytest                 # run the test suite (mocked S3/duckdb, no docker/network needed)
 uv run ruff check .           # lint
 ```
@@ -29,34 +42,28 @@ This codebase also has no comments or docstrings: don't add explanatory `#` comm
 the only comments that belong in this codebase are linter directives such as `# noqa: E402` —
 and don't add docstrings, module-level or on any function/method, however short.
 
-`tests/` mirrors `src/` (`tests/storage/`, `tests/extract/`, `tests/scrape/`, `tests/transform/`,
+`backend/tests/` mirrors `backend/app/` (`tests/storage/`, `tests/extract/`, `tests/scrape/`, `tests/transform/`,
 plus `tests/test_constants.py`). Storage/scrape/extract tests mock S3 with `moto` (`mock_aws`,
 autouse fixtures in `tests/conftest.py`) and HTTP with `responses` — never a real endpoint or
 network call. Transform tests build small synthetic DataFrames by hand and call the
-`ProcessMarket`/`ProcessFundamental` methods directly (via `__new__`, bypassing `__init__`'s S3
-pull). Tests that launch a real Selenium/Chrome session are marked `@pytest.mark.selenium` and
-excluded from the default run (`-m 'not selenium'` in `pyproject.toml`); run them explicitly with
-`uv run pytest -m selenium`. CI (`.github/workflows/ci.yml`) runs lint + tests on push/PR to
+`ProcessMarket` methods directly (via `__new__`, bypassing `__init__`'s S3
+pull). CI (`.github/workflows/ci.yml`) runs lint + tests on push/PR to
 `main`, with no docker-compose and no real credentials.
 
-### Pipeline scripts (run as modules, not files)
+### Pipeline scripts (run as modules from `backend/`, not files)
 
 ```bash
-python -m src.scrape.scrape_reports      # download daily bulletin PDFs -> cse-scraped
-python -m src.extract.extract_reports    # parse PDFs -> reports.duckdb -> cse-extracted
-python -m src.scrape.scrape_ohlcv        # TradingView OHLCV -> ohlcv.duckdb -> cse-ready
-python -m src.scrape.scrape_financials   # Selenium/TradingView financials JSON -> cse-scraped
-python -m src.extract.extract_financials # parse financials JSON -> financials.duckdb -> cse-extracted
-python -m src.scrape.scrape_boursenews   # boursenews.ma articles -> boursenews.duckdb -> cse-scraped
-python -m src.scrape.scrape_leboursier   # medias24.com "Le Boursier" articles -> leboursier.duckdb -> cse-scraped
-python -m src.scrape.scrape_live_market  # live quotes + transactions -> live_market.duckdb -> cse-scraped
-python -m src.scrape.scrape_holidays     # market holiday calendar -> holidays.duckdb -> cse-scraped
-python -m src.transform.process_market      # normalize daily prices -> market.duckdb -> cse-ready
-python -m src.transform.process_fundamental # fundamentals + KPI ratios -> fundamental.duckdb -> cse-ready
+python -m app.scrape.scrape_reports      # download daily bulletin PDFs -> cse-scraped
+python -m app.extract.extract_reports    # parse PDFs -> reports.duckdb -> cse-extracted
+python -m app.scrape.scrape_ohlcv        # TradingView OHLCV -> ohlcv.duckdb -> cse-ready
+python -m app.scrape.scrape_boursenews   # boursenews.ma articles -> boursenews.duckdb -> cse-scraped
+python -m app.scrape.scrape_live_market  # live quotes + transactions -> live_market.duckdb -> cse-scraped
+python -m app.scrape.scrape_holidays     # market holiday calendar -> holidays.duckdb -> cse-scraped
+python -m app.transform.process_market      # normalize daily prices -> market.duckdb -> cse-ready
 ```
 
 Each of the above can still be run directly on the host as shown. They're also orchestrated by
-Dagster (`src/orchestration/`) as containerized, scheduled jobs — see "Orchestration" below and
+Dagster (`backend/app/orchestration/`) as containerized, scheduled jobs — see "Orchestration" below and
 README.md for the full setup.
 
 Full step-by-step usage, bucket layout, and the `.env` variables the buckets container needs
@@ -65,25 +72,21 @@ read it before changing anything storage-related.
 
 ## Architecture
 
-The pipeline has four stages, each its own subpackage under `src/`, and each stage's DuckDB
+The pipeline has four stages, each its own subpackage under `backend/app/`, and each stage's DuckDB
 warehouse lives in a different bucket, plus a fifth subpackage that orchestrates them:
 
-1. **`src/scrape/`** — fetches raw source material and uploads it as-is to `cse-scraped`
-   (bulletin PDFs under `reports/`; TradingView financials JSON under `financials/`).
-   The exception is the news scrapers, `scrape_boursenews.py` and `scrape_leboursier.py`, which
-   parse listing/article pages inline and store the result directly as a DuckDB warehouse
-   (`boursenews.duckdb` / `leboursier.duckdb`, table `articles` plus an `_ingested_articles`
-   tracking table) under `news/`, since there's no separate raw-then-extract step for scraped
-   HTML. medias24.com (leboursier) sits behind a Cloudflare JS challenge that blocks plain
-   `requests`, so that one uses a short-lived Selenium/Chrome session per listing page plus the
-   WordPress REST API (not Cloudflare-gated) for article bodies — see the "News scraping"
-   sections in README.md for why. `scrape_reports.py` and `scrape_financials.py` have no DuckDB
-   warehouse at all and dedup purely via `object_exists()`/re-upload; `scrape_ohlcv.py` dedups
+1. **`backend/app/scrape/`** — fetches raw source material and uploads it as-is to `cse-scraped`
+   (bulletin PDFs under `reports/`).
+   The exception is the news scraper, `scrape_boursenews.py`, which parses listing/article pages
+   inline and stores the result directly as a DuckDB warehouse (`boursenews.duckdb`, table
+   `articles` plus an `_ingested_articles` tracking table) under `news/`, since there's no
+   separate raw-then-extract step for scraped HTML. `scrape_reports.py` has no DuckDB warehouse
+   at all and dedups purely via `object_exists()`/re-upload; `scrape_ohlcv.py` dedups
    incrementally per `(Symbol, Date)` directly against its own fact tables (`fact_stock`,
-   `fact_index`) — none of the three use the `_ingested_*` pattern. `scrape_live_market.py` also
+   `fact_index`) — neither uses the `_ingested_*` pattern. `scrape_live_market.py` also
    parses inline rather than doing a separate extract step: both `https://www.casablanca-bourse.com/live-market/actions/`
    and `.../transactions` embed their full data as JSON in a `drupalSettings` script tag on a
-   plain GET (no Selenium, no pagination — the "many pages" on the transactions page is a
+   plain GET (no browser, no pagination — the "many pages" on the transactions page is a
    client-side pager over data that's already all loaded in one request), which it parses into
    `live_market.duckdb` (`live/live_market.duckdb` under `cse-scraped`), filtering both tables to
    symbols present in `cse-ready/info.csv` (`type == "stock"`, via `scrape_ohlcv.py`'s
@@ -103,15 +106,13 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    year, so each run deletes that year's existing rows and re-inserts the fresh batch, same
    per-period-replace pattern as `fact_live_transactions`, just scoped by year — this preserves
    prior years' rows collected by earlier runs rather than overwriting the whole table.
-2. **`src/extract/`** — parses raw files (`pdfplumber` for PDFs, `json`/`pandas` for TradingView
-   dumps) into typed DuckDB fact tables. Idempotent: each extractor tracks what it has already
-   ingested in an `_ingested_*` table (`_ingested_reports` for `extract_reports.py`,
-   `_ingested_financials` for `extract_financials.py`), via the shared `ensure_ingested_table`/
-   `already_ingested`/`mark_ingested` helpers in `src/storage/warehouse.py`, and only processes
-   new source files per run. The two news scrapers under `src/scrape/` use the same three helpers
-   for an `_ingested_articles` table, alongside (not instead of) their `articles.url` PRIMARY KEY
+2. **`backend/app/extract/`** — parses raw bulletin PDFs (`pdfplumber`) into typed DuckDB fact tables.
+   Idempotent: `extract_reports.py` tracks what it has already ingested in `_ingested_reports`, via the shared `ensure_ingested_table`/
+   `already_ingested`/`mark_ingested` helpers in `backend/app/storage/warehouse.py`, and only processes
+   new source files per run. The news scraper under `backend/app/scrape/` uses the same three helpers
+   for an `_ingested_articles` table, alongside (not instead of) its `articles.url` PRIMARY KEY
    dedup — see point 1 above.
-3. **`src/storage/`** — the sync layer everything else depends on:
+3. **`backend/app/storage/`** — the sync layer everything else depends on:
    - `client.py`: `get_client()` builds the boto3 S3 client from `.env`; import this rather than
      constructing a client anywhere else.
    - `warehouse.py`: `pull_warehouse()`/`push_warehouse()` — DuckDB is embedded/single-writer, so
@@ -120,40 +121,32 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
      `pull_warehouse()` and, if it added rows, ends with `push_warehouse()`. `warehouse.py` also
      has the generic `ensure_ingested_table`/`already_ingested`/`mark_ingested` helpers described
      in point 2.
-4. **`src/transform/`** — classes (`ProcessMarket` in `process_market.py`, `ProcessFundamental` in
-   `process_fundamental.py`) that pull a warehouse read-only and produce cleaned/joined pandas
-   DataFrames (splits, bonus shares, market-cap dominance, KPI ratios, etc) for use from
-   notebooks/analysis code. Both also write their output back out, each with a `main()` for
+4. **`backend/app/transform/`** — `ProcessMarket` in `process_market.py`, which pulls a warehouse read-only and
+   produces cleaned/joined pandas DataFrames (splits, bonus shares, market-cap dominance, etc) for
+   use from notebooks/analysis code. It also writes its output back out, with a `main()` for
    running as a daily pipeline step, overwriting (not appending — the full result is recomputed
-   from source warehouses each run) their own warehouse in `cse-ready`:
+   from source warehouses each run) its own warehouse in `cse-ready`:
    - `ProcessMarket.save_market()` → `market.duckdb` (table `fact_market`), and
      `ProcessMarket.save_orders()` → the same `market.duckdb` (table `fact_orders` — the
      `reports.duckdb` `fact_transactions` rows with `price`/`quantity` normalized by the same
      per-`(asset, date)` ratio `fact_market`'s `close` was, derived from `close` / raw close so
      it can never drift out of sync with whatever `get_market()` actually did). Run
-     `python -m src.transform.process_market` after `extract_reports.py`.
-   - `ProcessFundamental.save_fundamentals()` → `fundamental.duckdb` (income
-     statement/balance sheet/cash flow tables plus component breakdowns, and `fact_kpis` — one
-     row per `symbol`, latest fiscal period only). Its market-based KPIs (P/E, P/S, EV/S, dividend
-     yield, etc, computed in `process_market_data()`) read `market.duckdb`, so run
-     `python -m src.transform.process_fundamental` after `process_market.py`.
-5. **`src/orchestration/`** — Dagster wiring, not a pipeline stage of its own. `assets.py` has one
+     `python -m app.transform.process_market` after `extract_reports.py`.
+5. **`backend/app/orchestration/`** — Dagster wiring, not a pipeline stage of its own. `assets.py` has one
    `@asset` per script, each just calling that script's `main()`; `deps=` on the asset encodes the
    real dependency graph (`extract_reports` on `scrape_reports`, `process_market` on
-   `extract_reports`, `process_fundamental` on both `process_market` and `extract_financials`,
-   `extract_financials` on `scrape_financials`) — not the flat execution order the schedules
+   `extract_reports`) — not the flat execution order the schedules
    happen to run in. `definitions.py` groups those into three jobs, each on a `ScheduleDefinition`
    in `Africa/Casablanca` time, all `DefaultScheduleStatus.RUNNING`:
-   - `daily_pipeline` (the 7 daily assets — `scrape_live_market` and `scrape_holidays` are
+   - `daily_pipeline` (the 5 daily assets — `scrape_live_market` and `scrape_holidays` are
      deliberately not among them), on `daily_schedule` at `0 18 * * *`.
-   - `monthly_pipeline` (`scrape_financials` → `extract_financials`, plus `scrape_holidays`,
-     which has no dependency on the other two but rides the same monthly cadence since the
-     exchange only ever publishes one calendar per year), on `monthly_schedule` at `0 0 1 * *`.
+   - `monthly_pipeline` (`scrape_holidays` alone, monthly since the exchange only ever publishes
+     one calendar per year), on `monthly_schedule` at `0 0 1 * *`.
    - `live_pipeline` (`scrape_live_market` alone), on `live_schedule` at `*/15 * * * *` — ticks
      every 15 minutes all day, every day.
    `daily_schedule` and `live_schedule` both pass `should_execute=` (a `ScheduleDefinition`
    parameter, not a cron feature) pointing at `should_run_daily`/`should_run_live` in the new
-   `src/orchestration/schedule_utils.py`, since cron alone can't express "skip on the exchange's
+   `backend/app/orchestration/schedule_utils.py`, since cron alone can't express "skip on the exchange's
    holiday dates" (it also handles weekends, though a plain `1-5` day-of-week cron field could
    have done that part alone — keeping both checks in one Python predicate avoids splitting the
    "is this a trading day" logic between cron syntax and code). `is_trading_day(day,
@@ -169,20 +162,19 @@ warehouse lives in a different bucket, plus a fifth subpackage that orchestrates
    warehouse doesn't exist yet (e.g. before `scrape_holidays.py` has ever run). `monthly_schedule`
    has no `should_execute`; it always runs on its cron tick.
 6. **`web/`** — a separate [Reflex](https://reflex.dev) dashboard app that visualizes the
-   warehouses the `src/` pipeline produces. It is not part of the `src/` pipeline or Dagster
+   warehouses the backend pipeline produces. It is not part of the backend pipeline or Dagster
    orchestration (no `@asset`, no schedule) and has its own `requirements.txt`/virtualenv,
-   entirely separate from the root project's `pyproject.toml`/`.venv` — never install its
-   dependencies into the root venv or vice versa. It never reads object storage or a warehouse
+   entirely separate from `backend/pyproject.toml`/`backend/.venv` — never install its
+   dependencies into the backend venv or vice versa. It will be replaced by the React frontend. It never reads object storage or a warehouse
    live: `web/sync/sync_warehouses.py` downloads read-only local snapshots into `web/data/`
-   (`info.csv`/`market.duckdb`/`fundamental.duckdb`/`ohlcv.duckdb` from `cse-ready`,
-   `financials.duckdb` from `cse-extracted`, `holidays.duckdb` from `cse-scraped/holidays/`, or
+   (`info.csv`/`market.duckdb`/`ohlcv.duckdb` from `cse-ready`, `holidays.duckdb` from `cse-scraped/holidays/`, or
    just `live_market.duckdb` from `cse-scraped/live/` with `--live-only`), and `web/app/data.py`
    loads those local files into module-level pandas DataFrames once at import — so a running
    `reflex run` process needs restarting after a fresh sync to see new data; there's no live query
    per page load. See "Web dashboard" in README.md for the app's internal layout
    (`app/analytics/` vs `app/components/`) and which pages are wired up so far.
 
-`src/constants.py` is the single source of truth for domain data everything else depends on:
+`backend/app/constants.py` is the single source of truth for domain data everything else depends on:
 bucket names, official asset name/ISIN change history (`NAME_CHANGE`, `ISIN_CHANGE`), the current
 `ASSETS`/`REMOVED_ASSETS` listing, MASI index and sector names, and the PDF section-title strings
 (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`) parsers match against — including
@@ -190,17 +182,16 @@ duplicated-letter variants, since some bulletin PDFs extract text with doubled c
 bulletin parsing breaks, check here first: a renamed company, changed ISIN, or new sector likely
 needs an entry added to one of these dicts rather than a code change in the parser itself.
 
-`INCOME_STATEMENT_COLUMNS`/`BALANCE_SHEET_COLUMNS`/`CASH_FLOW_COLUMNS` in `constants.py` are
-keyed by industry (`Banking`, `Insurance`, `Real_Estate`, `Other`, from `SYMBOLS_INDUSTRY`) because
-TradingView's financial line items differ by industry template — `ProcessFundamental` selects the
-right column set per symbol based on this mapping.
+`SYMBOLS_INDUSTRY` in `constants.py` maps each symbol to an industry (`Banking`, `Insurance`,
+`Real_Estate`, `Other`); it's kept for the upcoming PDF-based fundamentals, since statement layouts
+differ by industry.
 
-Every script under `src/scrape`, `src/extract`, and `src/transform` also defines its own
+Every script under `backend/app/scrape`, `backend/app/extract`, and `backend/app/transform` also defines its own
 warehouse name, DuckDB table/dataframe names, and object-storage bucket keys as top-of-file
 constants — a plain constant for a static string (e.g. `FACT_PRICES = "fact_prices"`), or a
 top-level `lambda` for a key that needs an argument (e.g. `REPORT_KEY = lambda
 date_str: f"reports/{date_str}_daily_report.pdf"` in `scrape_reports.py`). This is separate
-from `src/constants.py`'s project-wide domain data above — these are per-script literals, kept
+from `backend/app/constants.py`'s project-wide domain data above — these are per-script literals, kept
 local to the file that owns that name, so no table name or bucket key is ever typed as a literal
 string more than once within the same script.
 
@@ -212,9 +203,9 @@ restarts/rebuilds. Three buckets, each versioned:
 
 | Bucket | Holds |
 |---|---|
-| `cse-scraped` | Raw bulletin PDFs under `reports/` and TradingView financials JSON under `financials/` (immutable source of truth), plus `news/boursenews.duckdb` and `news/leboursier.duckdb` — scraped news articles — `live/live_market.duckdb` (`fact_live_actions`, `fact_live_transactions`) from `scrape_live_market.py`, and `holidays/holidays.duckdb` (`fact_holidays`) from `scrape_holidays.py`. |
-| `cse-extracted` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated extraction from daily PDFs; `financials.duckdb` (`fact_statements`, `fact_dividends`) — parsed TradingView financials from `extract_financials.py`. |
-| `cse-ready` | `ohlcv.duckdb` (`fact_stock`, `fact_index`), `info.csv` (symbol manifest driving `scrape_ohlcv.py`), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`), `fundamental.duckdb` (statement tables + `fact_kpis` from `process_fundamental.py`). |
+| `cse-scraped` | Raw bulletin PDFs under `reports/` (immutable source of truth), plus `news/boursenews.duckdb` — scraped news articles — `live/live_market.duckdb` (`fact_live_actions`, `fact_live_transactions`) from `scrape_live_market.py`, and `holidays/holidays.duckdb` (`fact_holidays`) from `scrape_holidays.py`. |
+| `cse-extracted` | `reports.duckdb` (`fact_prices`, `fact_transactions`, `fact_index`) — structured-but-unvalidated extraction from daily PDFs. |
+| `cse-ready` | `ohlcv.duckdb` (`fact_stock`, `fact_index`), `info.csv` (symbol manifest driving `scrape_ohlcv.py`), `market.duckdb` (tables `fact_market` — normalized daily prices — and `fact_orders` — normalized individual transactions — both from `process_market.py`). |
 
 `data/` is gitignored entirely — `data/warehouse/`, `data/buckets/`, `data/dagster_home/` are all
 local working state, not committed. A fresh clone needs
@@ -227,13 +218,12 @@ more likely to surface as "why is my data empty" than as an explicit error — c
 
 `docker compose up -d --build` also brings up `dagster-webserver` (UI on `localhost:3000`) and
 `dagster-daemon` (evaluates the three schedules and actually launches runs — the webserver alone
-doesn't). Both build from the root `Dockerfile` (`python:3.12-slim` + `uv sync --no-dev` + Google
-Chrome stable + Xvfb), both depend on `buckets-init` finishing successfully, and both run their
-command wrapped in `xvfb-run -a` via the Dockerfile's `ENTRYPOINT` — Chrome runs headful under a
-virtual display, not with `--headless`, since headless Chrome fingerprints far more easily against
-Cloudflare (see `scrape_leboursier.py`'s note above).
+doesn't). Both build from `backend/Dockerfile` (`python:3.12-slim` + `uv sync --no-dev`, no browser),
+with the repo root as build context and `WORKDIR /app/backend`, so `ROOT_PATH` resolves to `/app`
+and the `./data/warehouse:/app/data/warehouse` bind mount lines up. Both depend on `buckets-init`
+finishing successfully.
 
-`tvdatafeed` (a `scrape_ohlcv.py` dependency) isn't on PyPI, so it's pinned in `pyproject.toml` as
+`tvdatafeed` (a `scrape_ohlcv.py` dependency) isn't on PyPI, so it's pinned in `backend/pyproject.toml` as
 a git dependency; `uv sync --no-dev` in the `Dockerfile` has to clone that commit from GitHub
 during the image build. On networks that break git's protocol v2 ref negotiation (which needs a
 follow-up POST after the initial GET — some routers/firewalls interfere with this while leaving
@@ -252,8 +242,8 @@ inside the container as on the host.
 
 ### Logging
 
-Every script under `src/scrape`, `src/extract`, and `src/transform` calls
-`setup_logging("<script_name>")` from `src/logging_config.py` as the first line of its `main()`,
+Every script under `backend/app/scrape`, `backend/app/extract`, and `backend/app/transform` calls
+`setup_logging("<script_name>")` from `backend/app/logging_config.py` as the first line of its `main()`,
 and declares `logger = logging.getLogger(__name__)` at module level — stdlib `logging` only, no
 new dependency. `setup_logging` is idempotent (checks whether the root logger already has
 handlers before adding more), since Dagster can reuse the same process across assets and calling
@@ -267,7 +257,7 @@ it twice must not duplicate log lines. It configures two handlers on the root lo
   parameter, `max_files` (default 10), caps how many log files each script's subfolder keeps;
   once a subfolder is at the cap, the oldest file is deleted to make room for the new one.
 
-It also pins `boto3`/`botocore`/`s3transfer`/`urllib3`/`pdfminer`/`selenium`/`webdriver_manager`
+It also pins `boto3`/`botocore`/`s3transfer`/`urllib3`/`pdfminer`
 to `WARNING`, so those libraries' own DEBUG-level chatter (very verbose for `pdfminer` in
 particular, via `pdfplumber` during `extract_reports.py`'s PDF parsing) doesn't crowd out the
 application's own log lines in the rotating file.
@@ -276,4 +266,4 @@ application's own log lines in the rotating file.
 
 The many top-level `.ipynb` files are exploratory/analysis notebooks, not part of the
 pipeline — they're gitignored (`*.ipynb` in `.gitignore`) and exist only locally. Don't treat them
-as a source of architectural truth; `src/` is.
+as a source of architectural truth; `backend/app/` is.

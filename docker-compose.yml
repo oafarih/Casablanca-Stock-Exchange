@@ -42,11 +42,10 @@ services:
   dagster-webserver:
     build:
       context: .
-      dockerfile: Dockerfile
-    platform: linux/amd64
+      dockerfile: backend/Dockerfile
     init: true
     container_name: cse-dagster-webserver
-    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "src.orchestration.definitions"]
+    command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "app.orchestration.definitions"]
     depends_on:
       buckets-init:
         condition: service_completed_successfully
@@ -65,11 +64,10 @@ services:
   dagster-daemon:
     build:
       context: .
-      dockerfile: Dockerfile
-    platform: linux/amd64
+      dockerfile: backend/Dockerfile
     init: true
     container_name: cse-dagster-daemon
-    command: ["dagster-daemon", "run", "-m", "src.orchestration.definitions"]
+    command: ["dagster-daemon", "run", "-m", "app.orchestration.definitions"]
     depends_on:
       buckets-init:
         condition: service_completed_successfully
