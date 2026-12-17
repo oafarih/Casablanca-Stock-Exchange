@@ -1,5 +1,4 @@
 import io
-import logging
 import re
 
 import duckdb
@@ -18,7 +17,7 @@ from app.constants import (
     SECTORS,
     TABLE_TITLES_DAILY,
 )
-from app.logging_config import setup_logging
+from app.log import logged
 from app.storage.client import get_client
 from app.storage.warehouse import (
     already_ingested as warehouse_already_ingested,
@@ -36,8 +35,6 @@ FACT_TRANSACTIONS = "fact_transactions"
 FACT_INDEX = "fact_index"
 INGESTED_REPORTS = "_ingested_reports"
 REPORTS_PREFIX = "reports/"
-
-logger = logging.getLogger(__name__)
 
 
 def get_text(pdf_source) -> dict[int, str]:
@@ -378,7 +375,6 @@ def process_transactions(text: str) -> pd.DataFrame:
         return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
 
     rows: list[dict] = []
-    warnings_list: list[tuple[str, str]] = []
     market: str | None = None
 
     for line in text.split("\n"):
@@ -407,14 +403,9 @@ def process_transactions(text: str) -> pd.DataFrame:
         if result is None:
             continue
 
-        warn = result.pop("_parse_warning", None)
+        result.pop("_parse_warning", None)
         result["market"] = market
         rows.append(result)
-        if warn:
-            warnings_list.append((result.get("asset", "?"), warn))
-
-    for asset, warn in warnings_list:
-        logger.warning(f"{asset}: {warn}")
 
     if not rows:
         return pd.DataFrame(columns=_TRANSACTIONS_FULL_COLS)
@@ -515,7 +506,8 @@ def list_daily_pdf_keys(client) -> list[str]:
     return sorted(keys)
 
 
-def extract_one_pdf(con, client, key: str) -> None:
+@logged(suppress=True)
+def extract_one_pdf(con, client, key: str) -> bool:
     date_str = key.rsplit("/", 1)[-1].split("_")[0]
     date = pd.to_datetime(date_str)
 
@@ -547,10 +539,11 @@ def extract_one_pdf(con, client, key: str) -> None:
     )
     con.execute(f"INSERT INTO {FACT_INDEX} SELECT * FROM df_index")
     mark_ingested(con, INGESTED_REPORTS, key, report_date=date.date())
+    return True
 
 
-def main() -> None:
-    setup_logging("extract_reports")
+@logged
+def main() -> int:
     client = get_client()
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
 
@@ -561,26 +554,12 @@ def main() -> None:
 
     keys = list_daily_pdf_keys(client)
     pending = [k for k in keys if not already_ingested(con, k)]
-    logger.info(
-        f"{len(keys)} daily PDF(s) in {BUCKET_SCRAPED}/{REPORTS_PREFIX}, "
-        f"{len(pending)} pending extraction."
-    )
-
-    ingested = 0
-    for key in pending:
-        try:
-            extract_one_pdf(con, client, key)
-            logger.info(f"Extracted {key}")
-            ingested += 1
-        except Exception:
-            logger.exception(f"Failed to extract {key}")
-
+    ingested = sum(1 for key in pending if extract_one_pdf(con, client, key))
     con.close()
 
     if ingested:
         push_warehouse(client, WAREHOUSE_NAME, BUCKET_EXTRACTED)
-    else:
-        logger.info("Nothing new — warehouse file not re-uploaded.")
+    return ingested
 
 
 if __name__ == "__main__":

@@ -1,12 +1,11 @@
 import io
-import logging
 
 import duckdb
 import pandas as pd
 from botocore.exceptions import ClientError
 
 from app.constants import BUCKET_EXTRACTED, BUCKET_READY, ROOT_PATH
-from app.logging_config import setup_logging
+from app.log import logged
 from app.storage.client import get_client
 from app.storage.warehouse import pull_warehouse, push_warehouse
 
@@ -17,8 +16,6 @@ FACT_TRANSACTIONS = "fact_transactions"
 FACT_INDEX = "fact_index"
 FACT_MARKET = "fact_market"
 FACT_ORDERS = "fact_orders"
-
-logger = logging.getLogger(__name__)
 
 SPLIT_TOLERANCE = 0.10
 MATERIAL_SHARES_THRESHOLD = 0.15
@@ -420,6 +417,7 @@ class ProcessMarket:
         df["pct_change"] = df.groupby("asset")["close"].pct_change().fillna(0)
         return df
 
+    @logged
     def get_market(self) -> pd.DataFrame:
         self._merge_info()
         df = self._merge_prices_and_transactions()
@@ -431,6 +429,7 @@ class ProcessMarket:
         df = self._compute_spread_metrics(df)
         return df.sort_values(["date", "asset"], ignore_index=True)
 
+    @logged
     def get_orders(self, df_market: pd.DataFrame) -> pd.DataFrame:
         raw_close = self.df_prices[["asset", "date", "close"]].rename(
             columns={"close": "raw_close"}
@@ -463,6 +462,7 @@ class ProcessMarket:
             ["date", "asset"], ignore_index=True
         )
 
+    @logged
     def save_market(self, df: pd.DataFrame) -> None:
         client = get_client()
         pull_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
@@ -475,6 +475,7 @@ class ProcessMarket:
             con.close()
         push_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
 
+    @logged
     def save_orders(self, df: pd.DataFrame) -> None:
         client = get_client()
         pull_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
@@ -488,8 +489,8 @@ class ProcessMarket:
         push_warehouse(client, MARKET_WAREHOUSE_NAME, BUCKET_READY)
 
 
+@logged
 def main() -> None:
-    setup_logging("process_market")
     processor = ProcessMarket()
     df_market = processor.get_market()
     df_orders = processor.get_orders(df_market)

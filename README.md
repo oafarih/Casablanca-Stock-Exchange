@@ -27,7 +27,7 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 ├── backend/
 │   ├── app/
 │   │   ├── constants.py            # domain data shared across every stage — see below
-│   │   ├── logging_config.py       # setup_logging() — console + rotating file handler, see "Logging"
+│   │   ├── log.py                  # @logged decorator (loguru), see "Logging"
 │   │   ├── scrape/
 │   │   │   ├── scrape_reports.py      # downloads daily bulletin PDFs
 │   │   │   ├── scrape_boursenews.py   # boursenews.ma news articles
@@ -64,8 +64,8 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 All backend commands below run from `backend/` (`cd backend && uv sync`). `.env`, `data/` and
 `logs/` stay at the repo root.
 
-- `backend/app/constants.py` — bucket names, official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`), and `SYMBOLS_INDUSTRY` (symbol → `Banking`/`Insurance`/`Real_Estate`/`Other`), kept for the upcoming PDF-based fundamentals. Each script under `scrape/`/`extract/`/`transform/` additionally defines its *own* warehouse-name/table-name/bucket-key constants at the top of the file — see "Logging" below for the parallel `setup_logging()` convention.
-- `backend/app/logging_config.py` — `setup_logging(name)`, called as the first line of every script's `main()`. See "Logging" below.
+- `backend/app/constants.py` — bucket names, official asset name/ISIN change history, the current listed-asset roster, MASI index and sector names, PDF section-title strings parsers match against (`TABLE_TITLES_DAILY`, keyed `PRICES`/`TRANSACTIONS`/`INDEX`), and `SYMBOLS_INDUSTRY` (symbol → `Banking`/`Insurance`/`Real_Estate`/`Other`), kept for the upcoming PDF-based fundamentals. Each script under `scrape/`/`extract/`/`transform/` additionally defines its *own* warehouse-name/table-name/bucket-key constants at the top of the file.
+- `backend/app/log.py` — the `@logged` decorator every traced function uses instead of in-code logging. See "Logging" below.
 - `backend/app/scrape/` — fetches raw source material and uploads it as-is to `cse-scraped`, except the news scraper and `scrape_holidays.py`, which parse pages inline and store the result directly as a DuckDB warehouse (no separate extract step).
 - `backend/app/extract/` — parses raw bulletin PDFs with `pdfplumber` into typed DuckDB fact tables, idempotently (tracks what it's already ingested in an `_ingested_*` table via the shared helpers in `backend/app/storage/warehouse.py`).
 - `backend/app/storage/` — the S3 client (`client.py`) and pull/push-warehouse sync layer (`warehouse.py`) every extract/scrape/transform script depends on.
@@ -259,45 +259,50 @@ Both containers:
 
 ## Logging
 
-Every pipeline script logs through the stdlib `logging` module, configured once by
-`setup_logging("<script_name>")` in `backend/app/logging_config.py` — no new dependency. Each script
-calls it as the first line of its `main()`:
+Logging is a decorator, not code inside the scripts. Pipeline modules contain only their own
+logic: no `import logging`, no `logger.info(...)` calls, no setup call in `main()`. Instead, the
+functions worth tracing are decorated with `@logged` from `backend/app/log.py` (built on
+[loguru](https://github.com/Delgan/loguru)):
 
 ```python
+from app.log import logged
+
+
+@logged
 def main() -> None:
-    setup_logging("scrape_reports")
+    ...
+
+
+@logged(level="DEBUG")
+def fetch_page(session, url: str) -> str:
+    ...
+
+
+@logged(suppress=True)
+def download_file(url: str, key: str, session, client) -> bool:
     ...
 ```
 
-This sets up two handlers on the root logger:
+Each call logs a `start name(args)` line and a `done name(args) in 1.23s -> result` line. Simple
+arguments and results (strings, numbers, dates, paths) are shown as values; collections are shown
+as `type[len]` (e.g. `list[12]`, `DataFrame[3400]`) and other objects by type name. An exception is
+logged once with its full traceback, then re-raised, or swallowed with `None` returned when the
+decorator has `suppress=True`, which is how per-item loops (one PDF, one bulletin date) carry on
+past a single failure. So when a function needs to report something, make it a return value and
+let the decorator log it, rather than adding a log call.
 
-| Handler | Level | Destination |
+`backend/app/log.py` configures two sinks when first imported:
+
+| Sink | Level | Destination |
 |---|---|---|
-| Console (`StreamHandler`) | `INFO`, or the `LOG_LEVEL` env var if set | stdout |
-| File (`FileHandler`) | `DEBUG` always | `logs/<script_name>/log_<yyyy-mm-dd_HH-MM>.log` — one new file per run |
+| Console | `INFO`, or the `LOG_LEVEL` env var if set | stderr |
+| File | `DEBUG` always | `logs/<entry_script>/log_<yyyy-mm-dd_HH-mm>.log`, one file per run, the 10 newest kept |
 
-Each run gets its own file (named after the date/hour/minute it started), rather than every run
-appending to one shared file — no more digging through a single log to find where one execution
-ended and the next began. `setup_logging`'s second parameter, `max_files` (default 10), caps how
-many log files pile up per script: once a script's `logs/<script_name>/` folder is at the cap,
-starting a new run deletes that folder's oldest file first.
-
-`logs/` is gitignored, the same as `data/`. Want to see the `logger.debug(...)` calls a script
-makes (e.g. `scrape_reports.py`'s "Already exists"/"Doesn't exist" per-date skip messages, normally
-invisible on the console) without digging through the file?
+`logs/` is gitignored, the same as `data/`. To see `DEBUG`-level calls on the console too:
 
 ```bash
 LOG_LEVEL=DEBUG uv run python -m app.scrape.scrape_reports
 ```
-
-`setup_logging` is idempotent — it checks whether the root logger already has handlers before
-adding more, so calling it twice in the same process (Dagster can reuse a process across assets)
-never duplicates log lines; whichever script's `main()` runs first in a given process is the one
-whose name becomes the log file for the rest of that process's lifetime. It also raises
-`boto3`/`botocore`/`s3transfer`/`urllib3`/`pdfminer` to `WARNING`,
-since those libraries' own `DEBUG` output (`pdfminer` especially, via `pdfplumber` during
-`extract_reports.py`'s PDF parsing) would otherwise fill the rotating file with third-party noise
-before the application's own lines ever get there.
 
 ---
 

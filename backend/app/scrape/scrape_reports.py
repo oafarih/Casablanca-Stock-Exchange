@@ -1,4 +1,3 @@
-import logging
 import time
 from datetime import date, timedelta
 
@@ -7,49 +6,35 @@ import urllib3
 from dateutil.relativedelta import relativedelta
 
 from app.constants import BUCKET_SCRAPED, HEADERS_CSE
-from app.logging_config import setup_logging
+from app.log import logged
 from app.storage.client import get_client, object_exists
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 REPORT_KEY = lambda date_str: f"reports/{date_str}_daily_report.pdf"
 
-logger = logging.getLogger(__name__)
 
-
+@logged(suppress=True)
 def download_file(url: str, key: str, session: requests.Session, client) -> bool:
-    try:
-        resp = session.get(
-            url, headers=HEADERS_CSE, verify=False, timeout=10, stream=False
-        )
-        content_type = resp.headers.get("Content-Type", "")
-        if "application/json" in content_type or resp.content.strip().startswith(b"{"):
-            logger.debug(f"Doesn't exist: {key}")
-            return False
-        resp.raise_for_status()
+    resp = session.get(url, headers=HEADERS_CSE, verify=False, timeout=10, stream=False)
+    content_type = resp.headers.get("Content-Type", "")
+    if "application/json" in content_type or resp.content.strip().startswith(b"{"):
+        return False
+    resp.raise_for_status()
 
-        client.put_object(
-            Bucket=BUCKET_SCRAPED,
-            Key=key,
-            Body=resp.content,
-            ContentType="application/pdf",
-        )
-
-        size_kb = len(resp.content) / 1024
-        logger.info(f"{key}  ({size_kb:.0f} KB)")
-
-    except requests.HTTPError:
-        logger.exception(f"HTTP error for {key}")
-
-    except Exception:
-        logger.exception(f"Failed {key}")
+    client.put_object(
+        Bucket=BUCKET_SCRAPED,
+        Key=key,
+        Body=resp.content,
+        ContentType="application/pdf",
+    )
+    return True
 
 
+@logged
 def scrape_daily(start_date: date, client, session: requests.Session) -> None:
     today = date.today()
     current = start_date
-
-    logger.info(f"Scraping daily reports from {start_date} to {today}...")
 
     while current <= today:
         if current.weekday() >= 5:
@@ -60,7 +45,6 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
         key = REPORT_KEY(date_str)
 
         if object_exists(client, BUCKET_SCRAPED, key):
-            logger.debug(f"Already exists: {key}")
             current += timedelta(days=1)
             continue
         else:
@@ -74,8 +58,8 @@ def scrape_daily(start_date: date, client, session: requests.Session) -> None:
         current += timedelta(days=1)
 
 
+@logged
 def main():
-    setup_logging("scrape_reports")
     client = get_client()
     session = requests.Session()
 

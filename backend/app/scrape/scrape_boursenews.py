@@ -1,4 +1,3 @@
-import logging
 import re
 import time
 
@@ -8,7 +7,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from app.constants import BUCKET_SCRAPED, HEADERS_BOURSE_NEWS, ROOT_PATH
-from app.logging_config import setup_logging
+from app.log import logged
 from app.storage.client import get_client
 from app.storage.warehouse import (
     ensure_ingested_table,
@@ -36,8 +35,6 @@ ARTICLE_COLUMNS = [
     "excerpt_listing",
     "error",
 ]
-
-logger = logging.getLogger(__name__)
 
 
 def ensure_articles_table(con) -> None:
@@ -92,6 +89,7 @@ def normalize_url(url: str) -> str:
     return u
 
 
+@logged
 def get_total_pages(session: requests.Session) -> int:
     r = session.get(
         f"https://boursenews.ma/articles/marches/{1}",
@@ -235,6 +233,15 @@ def merge_listing_into_article(full: dict, listing: dict | None) -> dict:
     return out
 
 
+@logged(level="DEBUG")
+def fetch_page(session: requests.Session, url: str) -> str:
+    r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
+    r.encoding = "utf-8"
+    r.raise_for_status()
+    return r.text
+
+
+@logged
 def fetch_listing_candidates(
         session: requests.Session,
         *,
@@ -247,34 +254,24 @@ def fetch_listing_candidates(
     candidates: list[dict] = []
     hi = last_page + 1
 
-    for idx, page_num in enumerate(range(start_page, hi), start=1):
+    for page_num in range(start_page, hi):
         if max_new is not None and len(candidates) >= max_new:
             break
 
         url = f"https://boursenews.ma/articles/marches/{page_num}"
         try:
-            r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
-            r.encoding = "utf-8"
-            r.raise_for_status()
+            html = fetch_page(session, url)
         except requests.RequestException:
-            logger.exception(f"[listing {idx}] page {page_num} failed")
             continue
 
-        rows = parse_listing_page(r.text)
-        new_on_page = 0
+        rows = parse_listing_page(html)
         for row in rows:
             nu = normalize_url(row["url"])
             if nu in skip_urls:
                 continue
             candidates.append(row)
-            new_on_page += 1
             if max_new is not None and len(candidates) >= max_new:
                 break
-
-        logger.debug(
-            f"[listing {idx}] page {page_num}: {len(rows)} rows, "
-            f"+{new_on_page} new (queue: {len(candidates)})"
-        )
 
         if page_num < hi - 1:
             time.sleep(delay)
@@ -282,6 +279,7 @@ def fetch_listing_candidates(
     return candidates
 
 
+@logged
 def scrape_full_for_listings(
         session: requests.Session,
         listings: list[dict],
@@ -293,22 +291,16 @@ def scrape_full_for_listings(
     for i, row in enumerate(listings, start=1):
         url = row["url"]
         try:
-            r = session.get(url, headers=HEADERS_BOURSE_NEWS, timeout=15)
-            r.encoding = "utf-8"
-            r.raise_for_status()
+            html = fetch_page(session, url)
         except requests.RequestException as exc:
-            logger.exception(f"[article {i}/{total}] {url} failed")
             err = merge_listing_into_article({"url": url, "error": str(exc)}, row)
             results.append(err)
             if i < total:
                 time.sleep(delay)
             continue
 
-        article = parse_article(r.text, url)
-        merged = merge_listing_into_article(article, row)
-        results.append(merged)
-        preview = article["title"][:60] if article.get("title") else "(no title)"
-        logger.debug(f"[article {i}/{total}] {url}: OK [{preview}]")
+        article = parse_article(html, url)
+        results.append(merge_listing_into_article(article, row))
 
         if i < total:
             time.sleep(delay)
@@ -316,6 +308,7 @@ def scrape_full_for_listings(
     return results
 
 
+@logged
 def run(
         client,
         *,
@@ -325,7 +318,7 @@ def run(
         end_page: int | None,
         listing_delay: float,
         article_delay: float,
-    ) -> None:
+    ) -> int:
     pull_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
     con = duckdb.connect(
         str(ROOT_PATH / "data" / "warehouse" / f"{NEWS_WAREHOUSE_NAME}.duckdb")
@@ -335,13 +328,9 @@ def run(
     have = existing_urls(con)
     session = requests.Session()
 
-    logger.info(f"{len(have)} article(s) already ingested.")
-
     last_page = end_page
     if scrape_all_pages or last_page is None:
-        logger.info("Detecting pagination …")
         last_page = get_total_pages(session)
-        logger.info(f"Last listing page: {last_page}")
 
     assert last_page is not None
 
@@ -356,13 +345,9 @@ def run(
     )
 
     if not listings:
-        logger.info(
-            "No new articles to fetch (all URLs on listing run were already saved)."
-        )
         con.close()
-        return
+        return 0
 
-    logger.info(f"Fetching full text for {len(listings)} new article(s) …")
     fetched = scrape_full_for_listings(session, listings, delay=article_delay)
     inserted = insert_articles(con, fetched)
     for row in fetched:
@@ -370,14 +355,11 @@ def run(
     con.close()
 
     push_warehouse(client, NEWS_WAREHOUSE_NAME, BUCKET_SCRAPED, key=NEWS_KEY)
-    logger.info(
-        f"Inserted {inserted} new article(s), marked {len(fetched)} as ingested "
-        f"-> {BUCKET_SCRAPED}/{NEWS_KEY}"
-    )
+    return inserted
 
 
+@logged
 def main() -> None:
-    setup_logging("scrape_boursenews")
     SCRAPE_ALL = False
     MAX_NEW_ARTICLES = 100
     START_PAGE = 1

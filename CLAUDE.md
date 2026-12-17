@@ -208,25 +208,15 @@ inside the container as on the host.
 
 ### Logging
 
-Every script under `backend/app/scrape`, `backend/app/extract`, and `backend/app/transform` calls
-`setup_logging("<script_name>")` from `backend/app/logging_config.py` as the first line of its `main()`,
-and declares `logger = logging.getLogger(__name__)` at module level — stdlib `logging` only, no
-new dependency. `setup_logging` is idempotent (checks whether the root logger already has
-handlers before adding more), since Dagster can reuse the same process across assets and calling
-it twice must not duplicate log lines. It configures two handlers on the root logger:
-
-- A console `StreamHandler` at `INFO`, or the level named by the `LOG_LEVEL` env var if set
-  (e.g. `LOG_LEVEL=DEBUG`).
-- A `FileHandler` at `DEBUG`, writing to its own timestamped file per run —
-  `logs/<script_name>/log_<yyyy-mm-dd_HH-MM>.log` — so two runs never share a file the way a
-  single rotated file would. `logs/` is gitignored, same as `data/`. `setup_logging`'s second
-  parameter, `max_files` (default 10), caps how many log files each script's subfolder keeps;
-  once a subfolder is at the cap, the oldest file is deleted to make room for the new one.
-
-It also pins `boto3`/`botocore`/`s3transfer`/`urllib3`/`pdfminer`
-to `WARNING`, so those libraries' own DEBUG-level chatter (very verbose for `pdfminer` in
-particular, via `pdfplumber` during `extract_reports.py`'s PDF parsing) doesn't crowd out the
-application's own log lines in the rotating file.
+Logging is done only through the `@logged` decorator in `backend/app/log.py` (loguru). Pipeline
+files contain only their logic: never add `import logging`, `from loguru import logger`, log calls
+or logging setup to them. Decorate the functions worth tracing instead (`@logged`,
+`@logged(level="DEBUG")` for chatty per-item helpers, `@logged(suppress=True)` where a loop must
+carry on past one item's failure, which replaces a `try/except: log` block). The decorator logs
+start, done with duration and a short result summary, and failures with their traceback. When
+something needs reporting, return it so the decorator shows it. Console level is `INFO` (or
+`LOG_LEVEL`); a `DEBUG` file goes to `logs/<entry_script>/log_<yyyy-mm-dd_HH-mm>.log`, 10 newest
+kept. `tests/conftest.py` removes the sinks so tests write no log files.
 
 ## Notebooks
 

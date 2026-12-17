@@ -1,5 +1,4 @@
 import json
-import logging
 import re
 from datetime import UTC, datetime
 
@@ -9,7 +8,7 @@ import requests
 import urllib3
 
 from app.constants import BUCKET_SCRAPED, HEADERS_CSE, ROOT_PATH
-from app.logging_config import setup_logging
+from app.log import logged
 from app.storage.client import get_client
 from app.storage.warehouse import pull_warehouse, push_warehouse
 
@@ -25,8 +24,6 @@ SETTINGS_JSON_RE = re.compile(
 )
 
 HOLIDAY_COLUMNS = ["date", "label", "nature", "is_confirmed", "scraped_at"]
-
-logger = logging.getLogger(__name__)
 
 
 def ensure_table(con) -> None:
@@ -82,7 +79,8 @@ def fetch_holidays_html(session: requests.Session) -> str:
     return r.text
 
 
-def run(client) -> None:
+@logged
+def run(client) -> int:
     pull_warehouse(client, WAREHOUSE_NAME, BUCKET_SCRAPED, key=HOLIDAYS_KEY)
     con = duckdb.connect(
         str(ROOT_PATH / "data" / "warehouse" / f"{WAREHOUSE_NAME}.duckdb")
@@ -97,15 +95,11 @@ def run(client) -> None:
 
     if written:
         push_warehouse(client, WAREHOUSE_NAME, BUCKET_SCRAPED, key=HOLIDAYS_KEY)
-        logger.info(
-            f"Wrote {written} holiday row(s) -> {BUCKET_SCRAPED}/{HOLIDAYS_KEY}"
-        )
-    else:
-        logger.info("No rows parsed — warehouse file not re-uploaded.")
+    return written
 
 
+@logged
 def main() -> None:
-    setup_logging("scrape_holidays")
     run(get_client())
 
 

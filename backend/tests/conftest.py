@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from loguru import logger
 from moto import mock_aws
 
 import app.extract.extract_reports as extract_reports_module
@@ -20,6 +21,11 @@ ROOT_PATH_MODULES = (
     extract_reports_module,
     process_market_module,
 )
+
+
+@pytest.fixture(autouse=True, scope="session")
+def silence_log_sinks():
+    logger.remove()
 
 
 @pytest.fixture(autouse=True)
