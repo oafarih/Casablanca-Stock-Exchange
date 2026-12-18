@@ -1,3 +1,4 @@
+const DAY_MS = 86_400_000
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 const SCALES: [number, string][] = [
@@ -34,6 +35,10 @@ export function formatIndex(value: number): string {
 
 export function formatPct(value: number): string {
   return `${Math.abs(value).toFixed(2)}%`
+}
+
+export function daysBetween(start: string, end: string): number {
+  return Math.round((Date.parse(end) - Date.parse(start)) / DAY_MS)
 }
 
 export function formatShortDate(date: string): string {
@@ -99,4 +104,13 @@ export function formatShare(value: number): string {
 export function formatSignedPct(value: number): string {
   const sign = value > 0 ? '+' : value < 0 ? '−' : ''
   return `${sign}${Math.abs(value).toFixed(2)}%`
+}
+
+export function formatDecimal(value: number, digits = 2): string {
+  const text = Math.abs(value).toFixed(digits)
+  return value < 0 && Number(text) !== 0 ? `−${text}` : text
+}
+
+export function truncate(text: string, length: number): string {
+  return text.length <= length ? text : `${text.slice(0, length - 1).trimEnd()}…`
 }

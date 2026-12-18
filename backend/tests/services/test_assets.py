@@ -5,6 +5,7 @@ from sqlalchemy import insert
 
 from app.db.models import MarketDaily, MarketOrder
 from app.services.assets import (
+    asset_correlations,
     asset_daily,
     asset_detail,
     asset_trades,
@@ -192,3 +193,39 @@ def test_volume_profile_with_a_single_price_or_no_trades(pg_engine):
     ]
     assert volume_profile(pg_engine, "ATW", start=DAY_2, end=DAY_2) == []
     assert volume_profile(pg_engine, "NOPE") is None
+
+
+def _returns(symbol, changes) -> list[dict]:
+    return [
+        {"date": date(2026, 2, 1 + index), "asset": symbol, "symbol": symbol, "pct_change": change}
+        for index, change in enumerate(changes)
+    ]
+
+
+@pytest.mark.postgres
+def test_asset_correlations_rank_other_symbols_by_correlation_of_daily_changes(pg_engine):
+    base = [0.01 * ((index * 7) % 5 - 2) for index in range(25)]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            insert(MarketDaily),
+            _returns("X", base)
+            + _returns("SAME", base)
+            + _returns("HALF", [change / 2 + 0.001 * (index % 3) for index, change in enumerate(base)])
+            + _returns("OPP", [-change for change in base])
+            + _returns("FLAT", [0.0] * 25)
+            + _returns("SHORT", base[:10]),
+        )
+
+    rows = asset_correlations(pg_engine, "X")
+    trimmed = asset_correlations(pg_engine, "X", top=1)
+
+    assert [row["symbol"] for row in rows] == ["SAME", "HALF", "OPP"]
+    assert rows[0]["correlation"] == pytest.approx(1.0)
+    assert rows[2]["correlation"] == pytest.approx(-1.0)
+    assert rows[0]["days"] == 25
+    assert [row["symbol"] for row in trimmed] == ["SAME", "OPP"]
+
+
+@pytest.mark.postgres
+def test_asset_correlations_for_an_unknown_symbol(pg_engine):
+    assert asset_correlations(pg_engine, "NOPE") is None

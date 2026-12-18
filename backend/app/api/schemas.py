@@ -24,6 +24,21 @@ class Overview(BaseModel):
     volume: Change | None
 
 
+class MarketActivityDay(BaseModel):
+    date: dt.date
+    advancers: int
+    decliners: int
+    unchanged: int
+    advancing_share: float
+    active_share: float
+    turnover: float | None
+
+
+class ConcentrationWeek(BaseModel):
+    week: dt.date
+    top_share: float | None
+
+
 class AssetSummary(BaseModel):
     symbol: str
     name: str
@@ -79,6 +94,13 @@ class PriceBin(BaseModel):
     low: float
     high: float
     traded_value: float
+
+
+class Correlation(BaseModel):
+    symbol: str
+    name: str
+    correlation: float
+    days: int
 
 
 class IndexSummary(BaseModel):
@@ -140,3 +162,13 @@ class NewsCount(BaseModel):
 class NewsFilters(BaseModel):
     categories: list[NewsCount]
     tags: list[NewsCount]
+
+
+class SectorRow(BaseModel):
+    sector: str
+    values: list[float | None]
+
+
+class SectorGrid(BaseModel):
+    dates: list[dt.date]
+    rows: list[SectorRow]

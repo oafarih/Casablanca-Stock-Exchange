@@ -72,7 +72,7 @@ def test_asset_detail(client, pg_engine):
 
 
 @pytest.mark.postgres
-@pytest.mark.parametrize("path", ["", "/daily", "/trades", "/volume-profile"])
+@pytest.mark.parametrize("path", ["", "/daily", "/trades", "/volume-profile", "/correlations"])
 def test_unknown_symbol_is_404(client, pg_engine, path):
     _seed(pg_engine)
 
@@ -113,3 +113,14 @@ def test_volume_profile_rejects_zero_bins(client):
     response = client.get("/api/assets/ATW/volume-profile", params={"bins": 0})
 
     assert response.status_code == 422
+
+
+@pytest.mark.postgres
+def test_asset_correlations_needs_enough_common_days(client, pg_engine):
+    _seed(pg_engine)
+
+    response = client.get("/api/assets/ATW/correlations")
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert client.get("/api/assets/ATW/correlations", params={"top": 0}).status_code == 422

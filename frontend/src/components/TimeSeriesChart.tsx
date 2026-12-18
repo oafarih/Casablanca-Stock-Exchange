@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts'
 import type { SeriesPoint } from '../series.ts'
-import { axisScale, formatAxisDate, formatDate, formatShortDate } from '../format.ts'
+import { axisScale, daysBetween, formatAxisDate, formatDate, formatShortDate } from '../format.ts'
 import { AXIS, GRID, SURFACE, TEXT_SECONDARY } from '../theme.ts'
 
 export type Series = {
@@ -24,6 +24,7 @@ export type Series = {
 
 type Props = {
   title: string
+  note?: string
   points: readonly SeriesPoint[]
   series: Series[]
   formatValue: (value: number) => string
@@ -38,10 +39,10 @@ function numberAt(point: SeriesPoint, key: string): number | null {
 }
 
 const HEIGHT = 300
-const SHORT_SPAN_POINTS = 90
+const SHORT_SPAN_DAYS = 130
 const TICK_STYLE = { fill: TEXT_SECONDARY, fontSize: 12 }
 
-export function TimeSeriesChart({ title, points, series, formatValue, compactAxis, baseline, controls }: Props) {
+export function TimeSeriesChart({ title, note, points, series, formatValue, compactAxis, baseline, controls }: Props) {
   const [showTable, setShowTable] = useState(false)
   const scale = useMemo(() => {
     const values = points.flatMap((point) =>
@@ -51,7 +52,8 @@ export function TimeSeriesChart({ title, points, series, formatValue, compactAxi
     if (baseline !== undefined) values.push(baseline)
     return axisScale(Math.min(...values), Math.max(...values), compactAxis)
   }, [points, series, compactAxis, baseline])
-  const dateTick = points.length <= SHORT_SPAN_POINTS ? formatShortDate : formatAxisDate
+  const shortSpan = points.length === 0 || daysBetween(points[0].date, points[points.length - 1].date) <= SHORT_SPAN_DAYS
+  const dateTick = shortSpan ? formatShortDate : formatAxisDate
 
   return (
     <section className="panel chart-card" aria-label={title}>
@@ -59,6 +61,7 @@ export function TimeSeriesChart({ title, points, series, formatValue, compactAxi
         <h2 className="chart-title">{title}</h2>
         {series.length > 1 && controls === undefined && <Legend series={series} />}
       </header>
+      {note && <p className="muted chart-note">{note}</p>}
       {controls}
       {scale === null ? (
         <p className="muted chart-empty">No data in this range.</p>

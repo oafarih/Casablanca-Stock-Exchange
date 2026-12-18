@@ -29,7 +29,9 @@ Dagster with `backend/app/worker.py`, deleting the object storage (Silo buckets,
 and the one-time import; step 6 added the FastAPI read API (`backend/app/api/`,
 `backend/app/services/`) and the React frontend (`frontend/`) with its first page, the market
 overview, then the asset list and asset detail pages, then the indices pages, then the news
-pages. Next: port the old dashboard's remaining charts, then the fundamentals pipeline with its labeling page. At the very end, remove all old code
+pages, then the old dashboard's remaining charts (overview movers, market map and market activity,
+the sectors page, and the asset page's returns, risk, trading and correlation charts). Next: the
+fundamentals pipeline with its labeling page. At the very end, remove all old code
 (including `web/`) from the repo. Delete a one-time script (and its test) once the owner has run
 it and confirmed the result.
 
@@ -172,8 +174,10 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    functions against `pg_engine`; `tests/api/` use `fastapi.testclient.TestClient` (needs the
    `httpx2` dev dependency) through the `client` fixture in `tests/api/conftest.py`, which sets
    `app.dependency_overrides[get_db_engine] = lambda: pg_engine`.
-   Current routes: `/api/health`, `/api/market/overview`, `/api/market/daily`, `/api/assets`,
-   `/api/assets/{symbol}` and its `/daily`, `/trades` and `/volume-profile`, `/api/indices`,
+   Current routes: `/api/health`, `/api/market/overview`, `/api/market/daily`,
+   `/api/market/activity`, `/api/market/concentration`, `/api/assets`,
+   `/api/assets/{symbol}` and its `/daily`, `/trades`, `/volume-profile` and `/correlations`,
+   `/api/sectors/market-cap`, `/api/sectors/traded-value`, `/api/sectors/returns`, `/api/indices`,
    `/api/indices/history?names=...`, `/api/indices/performance`, `/api/news` (paged, newest first,
    with `q`/`category`/`tag`), `/api/news/filters` and `/api/news/{id}` (the MD5 of the article's
    URL). `news_articles.date` is the scraped text, so `services/news.py`'s `parse_news_date` reads
@@ -189,17 +193,22 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    fetch hook (it keeps the last data while a new request loads; pages that change their subject,
    like the asset page, remount with a `key` instead), `src/pages/` one component per page,
    `src/components/` shared pieces
-   (`TimeSeriesChart` has the legend, tooltip and "Show table" view), and pure helpers in
-   `src/series.ts`/`src/format.ts`/`src/table.ts`/`src/indices.ts`/`src/news.ts` with `*.test.ts`
-   beside them. The news filters live in the address bar (`useSearchParams`).
+   (`TimeSeriesChart` has the legend, tooltip and "Show table" view; `RankedBarChart` and
+   `Heatmap` have their own table views), and pure helpers in
+   `src/series.ts`/`src/format.ts`/`src/table.ts`/`src/indices.ts`/`src/news.ts`/`src/analytics.ts`
+   (asset returns, drawdown, volatility, Sharpe)/`src/sectors.ts`/`src/colors.ts` (OKLab color
+   mixing for the heatmaps and the market map) with `*.test.ts` beside them. The news filters live in the address bar (`useSearchParams`).
    Range and moving-average filters are computed client-side from the daily rows. Chart colors live
    in `src/theme.ts`; the accent `#338ced`, context gray `#5d6a85` and the five `CATEGORICAL`
    series colors (fixed order, each compared index keeps its slot when another is removed) were
-   validated against the `#111b2e` panel. Same no-comments rule as the backend.
+   validated against the `#111b2e` panel. Magnitude heatmaps use one hue each (`SEQUENTIAL_BLUE`,
+   `SEQUENTIAL_ORANGE`, dark to light on the dark panel) and signed values use `DIVERGING`
+   (red, gray `#383838` at zero, blue). Same no-comments rule as the backend.
 7. **`web/`** — the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots the
    pipeline no longer produces (its sync script was deleted with object storage), so it's stale
-   and kept only as a reference for porting its `app/analytics/` into the FastAPI backend and its
-   pages into the React frontend, then it gets deleted. It has its own `requirements.txt`/virtualenv,
+   and every chart worth keeping has been ported (not its MASI candlestick, which needs index OHLC
+   the bulletins don't have, nor the ticker tape and sector badges); it gets deleted in the final
+   cleanup. It has its own `requirements.txt`/virtualenv,
    entirely separate from `backend/pyproject.toml`/`backend/.venv` — never install its
    dependencies into the backend venv or vice versa.
 

@@ -6,6 +6,7 @@ import { IndicesPage } from './pages/Indices.tsx'
 import { NewsPage } from './pages/News.tsx'
 import { NewsArticlePage } from './pages/NewsArticle.tsx'
 import { OverviewPage } from './pages/Overview.tsx'
+import { SectorsPage } from './pages/Sectors.tsx'
 
 export default function App() {
   return (
@@ -22,6 +23,9 @@ export default function App() {
             <NavLink to="/assets" className="nav-link">
               Assets
             </NavLink>
+            <NavLink to="/sectors" className="nav-link">
+              Sectors
+            </NavLink>
             <NavLink to="/indices" className="nav-link">
               Indices
             </NavLink>
@@ -35,6 +39,7 @@ export default function App() {
             <Route path="/" element={<OverviewPage />} />
             <Route path="/assets" element={<AssetsPage />} />
             <Route path="/assets/:symbol" element={<AssetDetailPage />} />
+            <Route path="/sectors" element={<SectorsPage />} />
             <Route path="/indices" element={<IndicesPage />} />
             <Route path="/indices/:name" element={<IndexDetailPage />} />
             <Route path="/news" element={<NewsPage />} />

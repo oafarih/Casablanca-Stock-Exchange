@@ -1,16 +1,17 @@
 import datetime as dt
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import Engine
 
 from app.api.deps import get_db_engine
-from app.api.schemas import MarketDay, Overview
+from app.api.schemas import ConcentrationWeek, MarketActivityDay, MarketDay, Overview
 from app.services import market
 
 router = APIRouter(prefix="/market", tags=["market"])
 
 DbEngine = Annotated[Engine, Depends(get_db_engine)]
+MAX_TOP = 20
 
 
 @router.get("/overview")
@@ -28,3 +29,22 @@ def get_daily(
         end: dt.date | None = None,
     ) -> list[MarketDay]:
     return [MarketDay(**row) for row in market.daily_market(engine, start, end)]
+
+
+@router.get("/activity")
+def get_activity(
+        engine: DbEngine,
+        start: dt.date | None = None,
+        end: dt.date | None = None,
+    ) -> list[MarketActivityDay]:
+    return [MarketActivityDay(**row) for row in market.market_activity(engine, start, end)]
+
+
+@router.get("/concentration")
+def get_concentration(
+        engine: DbEngine,
+        start: dt.date | None = None,
+        end: dt.date | None = None,
+        top: Annotated[int, Query(ge=1, le=MAX_TOP)] = market.TOP_ASSETS,
+    ) -> list[ConcentrationWeek]:
+    return [ConcentrationWeek(**row) for row in market.concentration(engine, start, end, top)]

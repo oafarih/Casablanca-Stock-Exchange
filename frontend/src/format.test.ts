@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   axisScale,
+  daysBetween,
   formatAxisDate,
   formatCount,
   formatDate,
+  formatDecimal,
   formatMad,
   formatMadDetail,
   formatPct,
@@ -11,6 +13,7 @@ import {
   formatShare,
   formatSignedPct,
   formatShortDate,
+  truncate,
 } from './format.ts'
 
 describe('format', () => {
@@ -18,6 +21,11 @@ describe('format', () => {
     expect(formatDate('2026-12-01')).toBe('1 Dec 2026')
     expect(formatAxisDate('2026-12-01')).toBe('Dec 26')
     expect(formatShortDate('2026-01-09')).toBe('9 Jan')
+  })
+
+  it('counts the days between two dates', () => {
+    expect(daysBetween('2026-01-01', '2026-03-01')).toBe(59)
+    expect(daysBetween('2026-03-28', '2026-03-30')).toBe(2)
   })
 
 
@@ -79,5 +87,13 @@ describe('formatSignedPct', () => {
     expect(formatSignedPct(2.345)).toBe('+2.35%')
     expect(formatSignedPct(-1.2)).toBe('−1.20%')
     expect(formatSignedPct(0)).toBe('0.00%')
+  })
+
+  it('formats decimals with a real minus sign and truncates long names', () => {
+    expect(formatDecimal(0.8512)).toBe('0.85')
+    expect(formatDecimal(-0.4)).toBe('−0.40')
+    expect(formatDecimal(-0.001)).toBe('0.00')
+    expect(truncate('ITISSALAT AL-MAGHRIB', 10)).toBe('ITISSALAT…')
+    expect(truncate('ATW', 10)).toBe('ATW')
   })
 })

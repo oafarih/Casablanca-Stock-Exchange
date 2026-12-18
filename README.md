@@ -2,7 +2,7 @@
 
 Python backend that collects and normalizes market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's site, extracted into PostgreSQL along with scraped boursenews.ma news articles and a derived, normalized market table.
 
-> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list, a page per asset, the indices and the news. Next: the old dashboard's remaining charts, then the fundamentals pipeline with its labeling page.
+> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list, a page per asset, the sectors, the indices and the news, which together cover every chart of the old dashboard. Next: the fundamentals pipeline with its labeling page.
 
 ---
 
@@ -214,11 +214,17 @@ and calculations themselves live in `backend/app/services/`, so they can be test
 | `GET /api/health` | `{"status": "ok"}` |
 | `GET /api/market/overview` | the latest bulletin date and, for MASI, total market capitalization and total daily volume, the latest value with its change from the previous trading day (404 before any data exists) |
 | `GET /api/market/daily?start=&end=` | one row per trading day: MASI close, total market capitalization and total volume in MAD (dates optional, `YYYY-MM-DD`) |
+| `GET /api/market/activity?start=&end=` | one row per trading day: how many stocks rose, fell or didn't move, the share that rose (%), the share that traded over 100,000 MAD (%), and turnover (traded value as a % of market capitalization) |
+| `GET /api/market/concentration?start=&end=&top=` | one row per week: the share (%) of the week's traded value that went to the `top` (default 5) stocks with the largest market capitalization |
 | `GET /api/assets` | every symbol in `market_daily` with its latest close, day change (%), market capitalization and traded value, largest first; `listed` is false for assets missing from the latest bulletin |
 | `GET /api/assets/{symbol}` | name, sector, first and latest dates, share of total market capitalization (%), and the latest close, market capitalization and traded value with their change from the previous trading day |
 | `GET /api/assets/{symbol}/daily?start=&end=` | one row per trading day: open, high, low, close, shares traded, traded value (MAD), number of transactions, market capitalization and share of the market (%) |
 | `GET /api/assets/{symbol}/trades?day=` | the day's trades from `market_orders` (market, price, quantity, value, contracts); without `day`, the latest day that has any |
 | `GET /api/assets/{symbol}/volume-profile?start=&end=&bins=` | traded value summed into `bins` (default 20) equal price bands between the lowest and highest traded price in the range |
+| `GET /api/assets/{symbol}/correlations?start=&end=&top=` | the correlation of the asset's daily changes with every other stock's over the range (at least 20 common sessions), the `top` (default 10) highest and lowest |
+| `GET /api/sectors/market-cap?sessions=` | for the last `sessions` (default 30) trading days, each sector's share (%) of the market capitalization of stocks with a sector; rows ordered by the latest market capitalization |
+| `GET /api/sectors/traded-value?sessions=` | the same grid for each sector's share (%) of the session's traded value |
+| `GET /api/sectors/returns?sessions=&period=&weighting=` | the same grid for each sector's return (%): `period` is `1d`, `5d`, `mtd` (from the last close of the previous month) or `ytd` (from the last close of the previous year), and `weighting` is `equal` (the average of its stocks) or `market_cap` |
 | `GET /api/indices` | every index in `bulletin_index` (broad first, then sectors, in `constants.py` order) with its latest close and its change over the last day, 1 month, year to date and 1 year (%) |
 | `GET /api/indices/history?names=&names=&start=&end=` | the daily closes of 1 to 10 indices, one list per name |
 | `GET /api/indices/performance?start=&end=` | every index's change (%) over the range, from the last close on or before `start` (or the first close in the range) to the last close in it |
@@ -264,18 +270,30 @@ Layout:
 
 - `src/api.ts` — typed fetch helpers, one per API route.
 - `src/App.tsx` — the header and the routes (`react-router`): `/` overview, `/assets` asset list,
-  `/assets/:symbol` asset detail, `/indices` indices, `/indices/:name` one index, `/news` news,
+  `/assets/:symbol` asset detail, `/sectors` sectors, `/indices` indices, `/indices/:name` one index, `/news` news,
   `/news/:id` one article.
 - `src/pages/` — one component per page.
   - `Overview.tsx` has the stat tiles (MASI, market capitalization, daily volume, each with its
-    change from the previous trading day), one row of filters (range 1M/3M/6M/1Y/YTD/All and
-    moving-average window 5–100 days) and three charts: MASI, market capitalization and daily
-    volume, the last two with the daily value and its moving average.
+    change from the previous trading day), the latest session (stocks up, down and unchanged, and
+    the top 5 gainers, losers and most traded), a market map of the listed stocks sized by market
+    capitalization and colored by their day change, one row of filters (range 1M/3M/6M/1Y/YTD/All
+    and moving-average window 5–100 days) and three charts: MASI, market capitalization and daily
+    volume, the last two with the daily value and its moving average. Under "Market activity":
+    the share of stocks that rose, the share that traded over 100,000 MAD, turnover (each with
+    its moving average) and the weekly share of traded value in the 5 largest stocks.
   - `Assets.tsx` is a sortable table of every asset (symbol, name, sector, close, day change,
     market cap, traded value) with a search box and a Listed/All switch; a row opens its page.
   - `AssetDetail.tsx` has the asset's stat tiles (close, market cap, traded value), the same
-    filters, the close price and traded value charts, traded value by price band for the selected
-    range, and the trades of one day (latest by default, with previous/next and a date picker).
+    filters and the close price chart. "Returns and risk": the return since the start of the
+    range next to MASI's, drawdown from the highest close so far, and volatility (annualized) and
+    Sharpe ratio (2.5% risk-free rate) over the window chosen in the filters. "Trading": traded
+    value, turnover and share of total market cap, then traded value by price band. "Correlation":
+    the 10 most and least correlated stocks over the range, each bar opening that stock. Last, the
+    trades of one day (latest by default, with previous/next and a date picker).
+  - `Sectors.tsx` has a sessions filter (20/30/60/120) and three heatmaps, one row per sector and
+    one column per session, sorted by the latest market capitalization: share of market
+    capitalization, share of traded value, and returns (1D, 5D, MTD or YTD, equal or market-cap
+    weighted, on a red–gray–blue scale centered on zero).
   - `Indices.tsx` has a range filter, a chart comparing up to five indices rebased to 100 at the
     start of the range (MASI, MASI 20 and Mid and Small Cap by default), the sector indices ranked
     by their change over the range with MASI's change as a dashed line, and a sortable table of
@@ -289,15 +307,21 @@ Layout:
 - `src/components/` — `StatCard`, `ChipGroup` (the filter buttons), `PctChange` (arrow and
   percentage), `TimeSeriesChart` (legend, hover tooltip, and a "Show table" view of the plotted
   values, or several series with a baseline and extra controls), `VolumeProfileChart`
-  (horizontal bars, the band holding the latest close highlighted), `PerformanceChart` (ranked
-  bars around zero), `SortHeader` (sortable table headers), `TradesPanel`, `TagList` (news tags)
-  and `NewsImage` (an article image that hides itself if it fails to load).
+  (horizontal bars, the band holding the latest close highlighted), `RankedBarChart` (ranked
+  bars around zero, with a table view), `PerformanceChart` (the sector index ranking built on it),
+  `Heatmap` (a grid with a hover readout, a color scale and a table view), `MarketMap` (the
+  overview's treemap), `MoversPanel` (the latest session), `SortHeader` (sortable table headers),
+  `TradesPanel`, `TagList` (news tags) and `NewsImage` (an article image that hides itself if it
+  fails to load).
 - `src/series.ts` — range cut-off, moving average and chart series, computed in the browser from
   the daily rows, so changing a filter doesn't refetch them (only the price-band chart refetches,
   since it's summed in SQL), plus rebasing indices to 100. `src/table.ts` sorts tables,
   `src/assetList.ts` filters the asset list, `src/indices.ts` holds the short sector index
-  names and the compared-index color slots, and `src/news.ts` reads and writes the news filters
-  in the address bar.
+  names and the compared-index color slots, `src/news.ts` reads and writes the news filters
+  in the address bar, `src/analytics.ts` computes the asset page's returns, drawdown, volatility,
+  Sharpe ratio and ratios from the daily rows, `src/sectors.ts` holds the sector page's options
+  and color scale limits, and `src/colors.ts` mixes the heatmap and market map colors (in OKLab)
+  and picks readable label colors.
 - `src/format.ts` — dates, MAD amounts, percentages and axis ticks.
 - `src/theme.ts` and `src/styles.css` — colors and layout. The chart colors were checked for
   contrast and color-blind separation against the dark panel.
@@ -483,10 +507,10 @@ script has run once.
 
 `web/` is the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots that the
 pipeline stopped producing during the restructure, so its data no longer updates, and its sync
-script was removed along with object storage. Its overview page and its per-asset traded value by
-price (`asset.py`'s volume profile) have been ported to `frontend/` and `backend/app/services/`;
-it stays only as a reference for porting its remaining analytics and pages, and will then be
-deleted. It has its own `requirements.txt` and virtual environment: don't install its
+script was removed along with object storage. All of its pages and charts have been ported to
+`frontend/` and `backend/app/services/`, except the MASI candlestick (the bulletins only give
+the index's close), the ticker tape and the sector badges; it stays until the final cleanup,
+and will then be deleted. It has its own `requirements.txt` and virtual environment: don't install its
 dependencies into `backend/.venv`.
 
 ### App structure

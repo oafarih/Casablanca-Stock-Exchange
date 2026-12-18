@@ -137,6 +137,42 @@ export type NewsFilters = {
   tags: NewsCount[]
 }
 
+export type MarketActivityDay = {
+  date: string
+  advancers: number
+  decliners: number
+  unchanged: number
+  advancing_share: number
+  active_share: number
+  turnover: number | null
+}
+
+export type ConcentrationWeek = {
+  week: string
+  top_share: number | null
+}
+
+export type Correlation = {
+  symbol: string
+  name: string
+  correlation: number
+  days: number
+}
+
+export type SectorRow = {
+  sector: string
+  values: (number | null)[]
+}
+
+export type SectorGrid = {
+  dates: string[]
+  rows: SectorRow[]
+}
+
+export type SectorShareMeasure = 'market-cap' | 'traded-value'
+export type SectorPeriod = '1d' | '5d' | 'mtd' | 'ytd'
+export type SectorWeighting = 'equal' | 'market_cap'
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -217,4 +253,32 @@ export function fetchNewsFilters(signal?: AbortSignal): Promise<NewsFilters> {
 
 export function fetchNewsArticle(id: string, signal?: AbortSignal): Promise<NewsArticle> {
   return getJson<NewsArticle>(`/news/${encodeURIComponent(id)}`, signal)
+}
+
+export function fetchMarketActivity(signal?: AbortSignal): Promise<MarketActivityDay[]> {
+  return getJson<MarketActivityDay[]>('/market/activity', signal)
+}
+
+export function fetchConcentration(signal?: AbortSignal): Promise<ConcentrationWeek[]> {
+  return getJson<ConcentrationWeek[]>('/market/concentration', signal)
+}
+
+export function fetchCorrelations(symbol: string, start: string | null, signal?: AbortSignal): Promise<Correlation[]> {
+  return getJson<Correlation[]>(withQuery(assetPath(symbol, '/correlations'), { start }), signal)
+}
+
+export function fetchSectorShares(measure: SectorShareMeasure, sessions: number, signal?: AbortSignal): Promise<SectorGrid> {
+  return getJson<SectorGrid>(withQuery(`/sectors/${measure}`, { sessions: String(sessions) }), signal)
+}
+
+export function fetchSectorReturns(
+  sessions: number,
+  period: SectorPeriod,
+  weighting: SectorWeighting,
+  signal?: AbortSignal,
+): Promise<SectorGrid> {
+  return getJson<SectorGrid>(
+    withQuery('/sectors/returns', { sessions: String(sessions), period, weighting }),
+    signal,
+  )
 }

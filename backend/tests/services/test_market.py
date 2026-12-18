@@ -4,7 +4,13 @@ import pytest
 from sqlalchemy import insert
 
 from app.db.models import BulletinIndex, MarketDaily
-from app.services.market import daily_market, latest_change, overview
+from app.services.market import (
+    concentration,
+    daily_market,
+    latest_change,
+    market_activity,
+    overview,
+)
 
 
 def _seed(engine) -> None:
@@ -102,3 +108,63 @@ def test_overview_reports_latest_values_and_changes(pg_engine):
 @pytest.mark.postgres
 def test_overview_is_none_without_data(pg_engine):
     assert overview(pg_engine) is None
+
+
+def _stock(asset, pct_change, mad, market_cap) -> dict:
+    return {
+        "date": date(2026, 1, 5),
+        "asset": asset,
+        "pct_change": pct_change,
+        "mad": mad,
+        "market_capitalization": market_cap,
+    }
+
+
+@pytest.mark.postgres
+def test_market_activity_counts_movers_active_stocks_and_turnover(pg_engine):
+    with pg_engine.begin() as conn:
+        conn.execute(
+            insert(MarketDaily),
+            [
+                _stock("A", 0.01, 200_000, 1e6),
+                _stock("B", -0.02, 50_000, 3e6),
+                _stock("C", 0.0, 0, 1e6),
+                _stock("D", None, None, None),
+            ],
+        )
+
+    rows = market_activity(pg_engine)
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row["advancers"], row["decliners"], row["unchanged"]) == (1, 1, 1)
+    assert row["advancing_share"] == pytest.approx(25.0)
+    assert row["active_share"] == pytest.approx(25.0)
+    assert row["turnover"] == pytest.approx(5.0)
+
+
+@pytest.mark.postgres
+def test_market_activity_filters_by_date_range(pg_engine):
+    _seed(pg_engine)
+
+    rows = market_activity(pg_engine, start=date(2026, 1, 6), end=date(2026, 1, 6))
+
+    assert [row["date"] for row in rows] == [date(2026, 1, 6)]
+    assert rows[0]["turnover"] == pytest.approx(5 / 440 * 100)
+
+
+@pytest.mark.postgres
+def test_concentration_is_the_weekly_traded_share_of_the_largest_assets(pg_engine):
+    _seed(pg_engine)
+
+    one = concentration(pg_engine, top=1)
+    two = concentration(pg_engine, top=2)
+
+    assert [row["week"] for row in one] == [date(2026, 1, 5)]
+    assert one[0]["top_share"] == pytest.approx(30 / 57 * 100)
+    assert two[0]["top_share"] == pytest.approx(100.0)
+
+
+@pytest.mark.postgres
+def test_concentration_is_empty_without_data(pg_engine):
+    assert concentration(pg_engine) == []

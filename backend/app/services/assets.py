@@ -2,6 +2,7 @@ import datetime as dt
 
 from sqlalchemy import Double, Engine, cast, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import aliased
 
 from app.db.models import MarketDaily, MarketOrder
 from app.services.market import latest_change
@@ -9,6 +10,8 @@ from app.services.market import latest_change
 PERCENT = 100
 PROFILE_BINS = 20
 DETAIL_FIELDS = ("close", "market_cap", "traded_value")
+CORRELATION_TOP = 10
+MIN_COMMON_DAYS = 20
 
 
 def list_assets(engine: Engine) -> list[dict]:
@@ -161,3 +164,47 @@ def volume_profile(
         }
         for index in range(count)
     ]
+
+
+def asset_correlations(
+        engine: Engine,
+        symbol: str,
+        start: dt.date | None = None,
+        end: dt.date | None = None,
+        top: int = CORRELATION_TOP,
+    ) -> list[dict] | None:
+    if not symbol_exists(engine, symbol):
+        return None
+    mine = aliased(MarketDaily)
+    other = aliased(MarketDaily)
+    conditions = [
+        mine.symbol == symbol,
+        other.symbol.is_not(None),
+        other.symbol != symbol,
+        mine.pct_change.is_not(None),
+        other.pct_change.is_not(None),
+    ]
+    if start is not None:
+        conditions.append(mine.date >= start)
+    if end is not None:
+        conditions.append(mine.date <= end)
+    correlation = func.corr(mine.pct_change, other.pct_change)
+    query = (
+        select(
+            other.symbol,
+            func.max(other.asset).label("name"),
+            correlation.label("correlation"),
+            func.count().label("days"),
+        )
+        .select_from(mine)
+        .join(other, other.date == mine.date)
+        .where(*conditions)
+        .group_by(other.symbol)
+        .having(func.count() >= MIN_COMMON_DAYS, correlation.is_not(None))
+        .order_by(correlation.desc(), other.symbol)
+    )
+    with engine.connect() as conn:
+        rows = [dict(row._mapping) for row in conn.execute(query)]
+    if len(rows) <= 2 * top:
+        return rows
+    return rows[:top] + rows[-top:]

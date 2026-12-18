@@ -5,7 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import Engine
 
 from app.api.deps import get_db_engine
-from app.api.schemas import AssetDay, AssetDetail, AssetSummary, AssetTrades, PriceBin
+from app.api.schemas import (
+    AssetDay,
+    AssetDetail,
+    AssetSummary,
+    AssetTrades,
+    Correlation,
+    PriceBin,
+)
 from app.services import assets
 
 router = APIRouter(prefix="/assets", tags=["assets"])
@@ -13,6 +20,7 @@ router = APIRouter(prefix="/assets", tags=["assets"])
 DbEngine = Annotated[Engine, Depends(get_db_engine)]
 NOT_FOUND = "Unknown asset symbol."
 MAX_BINS = 100
+MAX_TOP = 50
 
 
 def _found[T](result: T | None) -> T:
@@ -58,3 +66,14 @@ def get_volume_profile(
         bins: Annotated[int, Query(ge=1, le=MAX_BINS)] = assets.PROFILE_BINS,
     ) -> list[PriceBin]:
     return [PriceBin(**row) for row in _found(assets.volume_profile(engine, symbol, start, end, bins))]
+
+
+@router.get("/{symbol}/correlations")
+def get_correlations(
+        engine: DbEngine,
+        symbol: str,
+        start: dt.date | None = None,
+        end: dt.date | None = None,
+        top: Annotated[int, Query(ge=1, le=MAX_TOP)] = assets.CORRELATION_TOP,
+    ) -> list[Correlation]:
+    return [Correlation(**row) for row in _found(assets.asset_correlations(engine, symbol, start, end, top))]
