@@ -29,8 +29,9 @@ Dagster with `backend/app/worker.py`, deleting the object storage (Silo buckets,
 and the one-time import; step 6 added the FastAPI read API (`backend/app/api/`,
 `backend/app/services/`) and the React frontend (`frontend/`) with its first page, the market
 overview, then the asset list and asset detail pages, then the indices pages. Next: the news
-page with its API routes, then the fundamentals pipeline with its labeling page. At the very end, remove every one-time script and all old code
-(including `web/`) from the repo.
+page with its API routes, then the fundamentals pipeline with its labeling page. At the very end, remove all old code
+(including `web/`) from the repo. Delete a one-time script (and its test) once the owner has run
+it and confirmed the result.
 
 Scripts touch the database only through `backend/app/db/ops.py`'s helpers (`read_frame`,
 `insert_frame`, `replace_frame`, `count_rows`, `already_ingested`, `mark_ingested`, `to_records`)
@@ -150,7 +151,8 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
      to its own last session, so assets that left the bulletins keep adjusted prices. Run
      `python -m app.transform.process_market` after `extract_reports.py`.
    The `assets` table (symbol, name, sector, ...) replaced the old `info.csv`; it was filled once
-   by the removed DuckDB import and nothing writes it yet.
+   by the removed DuckDB import, then by the one-time additions below, and nothing in the repo
+   writes it.
 4. **`backend/app/worker.py`** — an APScheduler 3 `BlockingScheduler` (in-memory job store) with
    two cron jobs in `Africa/Casablanca` time (`tzdata` is a dependency so this works on Windows
    too): `daily` at `0 18 * * *` and `monthly` at `0 0 1 * *`. `daily_job(day=None)` checks
@@ -213,13 +215,12 @@ with no symbol (it counts in market totals but not in the API's asset list), so 
 rename needs its `constants.py` entry *and* an `assets` table row (symbol, sector), then
 `python -m app.extract.extract_reports --redo-from YYYY-MM-DD` (which deletes the bulletin rows and
 `ingested_reports` keys from that date on and extracts those PDFs again) and `process_market`.
-`backend/app/db/fix_listings_2026_12.py` is a one-time script that did this for the November 2026
+One-time scripts, since deleted (see git history), did this in December 2026 for the November 2026
 IPOs (JET ENERGY `NRJ`, LAPROPHAN `LPH`), the upcoming WATEC (`WTC`) and LABEL VIE becoming
-LABEL VIE GROUPE (symbol LBV becomes LBG, and its history is renamed in place), and
-`backend/app/db/backfill_removed_assets_2026_12.py` added the `REMOVED_ASSETS` stocks to `assets`
-(symbols from public listings, sectors copied from a listed peer with the same code; LYDEC and
-NEXANS MAROC got the closest current sector, ELC and IBE, since theirs no longer exist) and
-re-extracted every PDF; both go in the final cleanup.
+LABEL VIE GROUPE (symbol LBV becomes LBG, and its history is renamed in place), and added the
+`REMOVED_ASSETS` stocks to `assets` (symbols from public listings, sectors copied from a listed
+peer with the same code; LYDEC and NEXANS MAROC got the closest current sector, ELC and IBE, since
+theirs no longer exist).
 
 `process_market` infers splits from par-value changes and bonus shares from a price drop followed
 by a matching share-count rise, but it can't infer a merger's exchange ratio: a share-count drop
