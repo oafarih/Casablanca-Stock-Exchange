@@ -1,3 +1,6 @@
+import { newsApiParams } from './news.ts'
+import type { NewsQuery } from './news.ts'
+
 export type MarketDay = {
   date: string
   masi: number | null
@@ -102,6 +105,38 @@ export type IndexPerformance = {
   pct_change: number | null
 }
 
+export type NewsItem = {
+  id: string
+  url: string
+  title: string
+  published: string | null
+  date_text: string | null
+  category: string | null
+  author: string | null
+  lead: string | null
+  image_url: string | null
+  tags: string[]
+}
+
+export type NewsPage = {
+  total: number
+  items: NewsItem[]
+}
+
+export type NewsArticle = NewsItem & {
+  paragraphs: string[]
+}
+
+export type NewsCount = {
+  name: string
+  count: number
+}
+
+export type NewsFilters = {
+  categories: NewsCount[]
+  tags: NewsCount[]
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -170,4 +205,16 @@ export function fetchIndexHistory(names: readonly string[], signal?: AbortSignal
 
 export function fetchIndexPerformance(start: string | null, signal?: AbortSignal): Promise<IndexPerformance[]> {
   return getJson<IndexPerformance[]>(withQuery('/indices/performance', { start }), signal)
+}
+
+export function fetchNews(query: NewsQuery, signal?: AbortSignal): Promise<NewsPage> {
+  return getJson<NewsPage>(withQuery('/news', newsApiParams(query)), signal)
+}
+
+export function fetchNewsFilters(signal?: AbortSignal): Promise<NewsFilters> {
+  return getJson<NewsFilters>('/news/filters', signal)
+}
+
+export function fetchNewsArticle(id: string, signal?: AbortSignal): Promise<NewsArticle> {
+  return getJson<NewsArticle>(`/news/${encodeURIComponent(id)}`, signal)
 }

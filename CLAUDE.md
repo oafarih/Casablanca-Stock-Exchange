@@ -28,8 +28,8 @@ pipeline script to Postgres; step 5 moved raw PDFs from object storage to `data/
 Dagster with `backend/app/worker.py`, deleting the object storage (Silo buckets, boto3), Dagster
 and the one-time import; step 6 added the FastAPI read API (`backend/app/api/`,
 `backend/app/services/`) and the React frontend (`frontend/`) with its first page, the market
-overview, then the asset list and asset detail pages, then the indices pages. Next: the news
-page with its API routes, then the fundamentals pipeline with its labeling page. At the very end, remove all old code
+overview, then the asset list and asset detail pages, then the indices pages, then the news
+pages. Next: port the old dashboard's remaining charts, then the fundamentals pipeline with its labeling page. At the very end, remove all old code
 (including `web/`) from the repo. Delete a one-time script (and its test) once the owner has run
 it and confirmed the result.
 
@@ -174,7 +174,10 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    `app.dependency_overrides[get_db_engine] = lambda: pg_engine`.
    Current routes: `/api/health`, `/api/market/overview`, `/api/market/daily`, `/api/assets`,
    `/api/assets/{symbol}` and its `/daily`, `/trades` and `/volume-profile`, `/api/indices`,
-   `/api/indices/history?names=...` and `/api/indices/performance`. Indices are split into
+   `/api/indices/history?names=...`, `/api/indices/performance`, `/api/news` (paged, newest first,
+   with `q`/`category`/`tag`), `/api/news/filters` and `/api/news/{id}` (the MD5 of the article's
+   URL). `news_articles.date` is the scraped text, so `services/news.py`'s `parse_news_date` reads
+   French dates at request time to sort; an unreadable date sorts last. Indices are split into
    `BROAD_INDEXES` and `SECTOR_INDEXES` in `constants.py` (`INDEXES` is both). Assets are keyed by
    `market_daily.symbol` (rows without one are left out); `market_orders` has no symbol, so trades
    are matched through the asset names `market_daily` has for that symbol. Percent fields
@@ -187,7 +190,8 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    like the asset page, remount with a `key` instead), `src/pages/` one component per page,
    `src/components/` shared pieces
    (`TimeSeriesChart` has the legend, tooltip and "Show table" view), and pure helpers in
-   `src/series.ts`/`src/format.ts`/`src/table.ts`/`src/indices.ts` with `*.test.ts` beside them.
+   `src/series.ts`/`src/format.ts`/`src/table.ts`/`src/indices.ts`/`src/news.ts` with `*.test.ts`
+   beside them. The news filters live in the address bar (`useSearchParams`).
    Range and moving-average filters are computed client-side from the daily rows. Chart colors live
    in `src/theme.ts`; the accent `#338ced`, context gray `#5d6a85` and the five `CATEGORICAL`
    series colors (fixed order, each compared index keeps its slot when another is removed) were

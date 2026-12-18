@@ -2,7 +2,7 @@
 
 Python backend that collects and normalizes market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's site, extracted into PostgreSQL along with scraped boursenews.ma news articles and a derived, normalized market table.
 
-> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list, a page per asset, and the indices. Next: the news page, then the fundamentals pipeline with its labeling page.
+> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list, a page per asset, the indices and the news. Next: the old dashboard's remaining charts, then the fundamentals pipeline with its labeling page.
 
 ---
 
@@ -219,12 +219,19 @@ and calculations themselves live in `backend/app/services/`, so they can be test
 | `GET /api/assets/{symbol}/daily?start=&end=` | one row per trading day: open, high, low, close, shares traded, traded value (MAD), number of transactions, market capitalization and share of the market (%) |
 | `GET /api/assets/{symbol}/trades?day=` | the day's trades from `market_orders` (market, price, quantity, value, contracts); without `day`, the latest day that has any |
 | `GET /api/assets/{symbol}/volume-profile?start=&end=&bins=` | traded value summed into `bins` (default 20) equal price bands between the lowest and highest traded price in the range |
-
 | `GET /api/indices` | every index in `bulletin_index` (broad first, then sectors, in `constants.py` order) with its latest close and its change over the last day, 1 month, year to date and 1 year (%) |
 | `GET /api/indices/history?names=&names=&start=&end=` | the daily closes of 1 to 10 indices, one list per name |
 | `GET /api/indices/performance?start=&end=` | every index's change (%) over the range, from the last close on or before `start` (or the first close in the range) to the last close in it |
+| `GET /api/news?q=&category=&tag=&limit=&offset=` | `news_articles`, newest first, as `{total, items}`: each with an `id`, title, publication date, the date as scraped, category, author, lead, image and tags. `q` matches every word in the title, lead or text, ignoring case and accents; `limit` is 1 to 100 (default 20) |
+| `GET /api/news/filters` | every category and the 30 most used tags, with their article counts |
+| `GET /api/news/{id}` | one article with its text split into paragraphs (404 for an unknown `id`) |
 
 Every `/api/assets/{symbol}...` route returns 404 for a symbol that isn't in `market_daily`.
+
+A news article's `id` is the MD5 of its URL. `news_articles` stores dates as the text scraped from
+the page, so `services/news.py` reads them (`12 janvier 2025`, `1er février 2024 à 10h30`,
+`12/01/2025`, ...) to sort newest first, falling back to the listing page's date; an article whose
+date can't be read comes last, with `published` null and the raw text in `date_text`.
 
 To run it on the host instead of in Docker, from `backend/`:
 
@@ -257,7 +264,8 @@ Layout:
 
 - `src/api.ts` — typed fetch helpers, one per API route.
 - `src/App.tsx` — the header and the routes (`react-router`): `/` overview, `/assets` asset list,
-  `/assets/:symbol` asset detail, `/indices` indices, `/indices/:name` one index.
+  `/assets/:symbol` asset detail, `/indices` indices, `/indices/:name` one index, `/news` news,
+  `/news/:id` one article.
 - `src/pages/` — one component per page.
   - `Overview.tsx` has the stat tiles (MASI, market capitalization, daily volume, each with its
     change from the previous trading day), one row of filters (range 1M/3M/6M/1Y/YTD/All and
@@ -274,16 +282,22 @@ Layout:
     every index (close, day, 1 month, YTD, 1 year) that can show all, broad or sector indices.
   - `IndexDetail.tsx` has the index's close, its 1 month, YTD and 1 year returns and its close
     chart with the range filter.
+  - `News.tsx` lists the articles 20 per page, newest first, with a search box, category and tag
+    filters, all kept in the address bar so back and forward work; clicking a tag filters by it.
+  - `NewsArticle.tsx` shows one article (date, category, author, lead, image, text, tags) with a
+    link to the original; its back link returns to the list with the same filters.
 - `src/components/` — `StatCard`, `ChipGroup` (the filter buttons), `PctChange` (arrow and
   percentage), `TimeSeriesChart` (legend, hover tooltip, and a "Show table" view of the plotted
   values, or several series with a baseline and extra controls), `VolumeProfileChart`
   (horizontal bars, the band holding the latest close highlighted), `PerformanceChart` (ranked
-  bars around zero), `SortHeader` (sortable table headers) and `TradesPanel`.
+  bars around zero), `SortHeader` (sortable table headers), `TradesPanel`, `TagList` (news tags)
+  and `NewsImage` (an article image that hides itself if it fails to load).
 - `src/series.ts` — range cut-off, moving average and chart series, computed in the browser from
   the daily rows, so changing a filter doesn't refetch them (only the price-band chart refetches,
   since it's summed in SQL), plus rebasing indices to 100. `src/table.ts` sorts tables,
-  `src/assetList.ts` filters the asset list, and `src/indices.ts` holds the short sector index
-  names and the compared-index color slots.
+  `src/assetList.ts` filters the asset list, `src/indices.ts` holds the short sector index
+  names and the compared-index color slots, and `src/news.ts` reads and writes the news filters
+  in the address bar.
 - `src/format.ts` — dates, MAD amounts, percentages and axis ticks.
 - `src/theme.ts` and `src/styles.css` — colors and layout. The chart colors were checked for
   contrast and color-blind separation against the dark panel.

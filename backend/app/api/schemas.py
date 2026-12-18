@@ -108,3 +108,35 @@ class IndexPerformance(BaseModel):
     start_date: dt.date
     end_date: dt.date
     pct_change: float | None
+
+
+class NewsItem(BaseModel):
+    id: str
+    url: str
+    title: str
+    published: dt.date | None
+    date_text: str | None
+    category: str | None
+    author: str | None
+    lead: str | None
+    image_url: str | None
+    tags: list[str]
+
+
+class NewsPage(BaseModel):
+    total: int
+    items: list[NewsItem]
+
+
+class NewsArticleDetail(NewsItem):
+    paragraphs: list[str]
+
+
+class NewsCount(BaseModel):
+    name: str
+    count: int
+
+
+class NewsFilters(BaseModel):
+    categories: list[NewsCount]
+    tags: list[NewsCount]
