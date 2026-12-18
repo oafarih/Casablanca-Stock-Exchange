@@ -15,6 +15,8 @@ def upgrade() -> None:
     sa.Column('date', sa.Date(), nullable=False),
     sa.Column('asset', sa.String(), nullable=False),
     sa.Column('symbol', sa.String(), nullable=True),
+    sa.Column('current_asset', sa.String(), nullable=False),
+    sa.Column('current_symbol', sa.String(), nullable=True),
     sa.Column('event_type', sa.String(), nullable=False),
     sa.Column('related_date', sa.Date(), nullable=True),
     sa.Column('previous_date', sa.Date(), nullable=True),
