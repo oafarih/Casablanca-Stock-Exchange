@@ -7,33 +7,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Python data toolkit for **Bourse de Casablanca** (Casablanca Stock Exchange). It downloads official
 PDF bulletins into a local folder, scrapes boursenews.ma articles, extracts everything into
 PostgreSQL, and normalizes/transforms the result into analysis-ready tables. A small scheduler
-worker runs the pipeline.
+worker runs the pipeline, a read-only FastAPI API serves the tables and a React frontend shows
+them.
 
-## Restructure in progress
+## Design
 
-The repo is being migrated, one step at a time, to a frontend → backend → database design. Each
-step is committed straight to the `restructure` branch (no pull requests; `main` stays untouched
-until the owner says otherwise), and the owner pulls and tests it locally. The target: a React +
-TypeScript + Vite frontend, a FastAPI backend (read API plus the ingestion worker), and
-PostgreSQL, with raw files in a local folder. Data scope is exactly three components: (1) prices —
-OHLC + transactions from the daily bulletins only; (2) fundamentals — the owner's own
-financial-statement PDFs, with labeled pages/bboxes extracted by a vision model; (3) news —
-boursenews.ma only. TradingView (OHLCV via `tvdatafeed`, which is no longer public, and
-fundamentals), the live-market quotes and Le Boursier news were removed; don't bring them back
-unless the owner asks (they're recoverable from git history).
-
-Done: step 1 moved `src` → `backend/app/` and `tests/` → `backend/tests/`; step 2 added PostgreSQL
-(`db` compose service, SQLAlchemy models, Alembic) and a one-time DuckDB import; step 3 moved every
-pipeline script to Postgres; step 5 moved raw PDFs from object storage to `data/raw/` and replaced
-Dagster with `backend/app/worker.py`, deleting the object storage (Silo buckets, boto3), Dagster
-and the one-time import; step 6 added the FastAPI read API (`backend/app/api/`,
-`backend/app/services/`) and the React frontend (`frontend/`) with its first page, the market
-overview, then the asset list and asset detail pages, then the indices pages, then the news
-pages, then the old dashboard's remaining charts (overview movers, market map and market activity,
-the sectors page, and the asset page's returns, risk, trading and correlation charts). Next: the
-fundamentals pipeline with its labeling page. At the very end, remove all old code
-(including `web/`) from the repo. Delete a one-time script (and its test) once the owner has run
-it and confirmed the result.
+A React + TypeScript + Vite frontend, a FastAPI backend (read API plus the ingestion worker), and
+PostgreSQL, with raw files in a local folder, all run locally with docker compose. It was built
+by the restructure of December 2026 (merged into `main`), which moved the old `src/` code into
+`backend/app/`, replaced DuckDB with PostgreSQL, object storage with `data/raw/` and Dagster with
+`backend/app/worker.py`, and replaced the old Reflex dashboard (`web/`) with `frontend/`. Data
+scope is exactly three components: (1) prices — OHLC + transactions from the daily bulletins
+only; (2) fundamentals — the owner's own financial-statement PDFs, with labeled pages/bboxes
+extracted by a vision model (not built yet; it will come later in its own feature branch, with
+its labeling page); (3) news — boursenews.ma only. TradingView (OHLCV via `tvdatafeed`, which is
+no longer public, and fundamentals), the live-market quotes and Le Boursier news were removed;
+don't bring them back unless the owner asks (they're recoverable from git history). New work
+goes on its own feature branch off `main`. Delete a one-time script (and its test) once the owner
+has run it and confirmed the result.
 
 Scripts touch the database only through `backend/app/db/ops.py`'s helpers (`read_frame`,
 `insert_frame`, `replace_frame`, `count_rows`, `already_ingested`, `mark_ingested`, `to_records`)
@@ -76,7 +67,7 @@ database mocking); anything that reads or writes raw files uses pytest's `tmp_pa
 the `raw_path`/`reports_path` argument. HTTP is mocked with `responses` — never a real endpoint or
 network call. Transform tests build small synthetic DataFrames by hand and call the
 `ProcessMarket` methods directly (via `__new__`, bypassing `__init__`'s database load). CI
-(`.github/workflows/ci.yml`) runs backend lint + tests on push/PR to `main` and `restructure`, with a
+(`.github/workflows/ci.yml`) runs backend lint + tests on every push and on PRs to `main`, with a
 `postgres:17` service, no docker-compose and no real credentials, plus a `frontend` job
 (`npm ci`, `npm run lint`, `npm test`, `npm run build`).
 
@@ -204,13 +195,6 @@ Postgres tables in `backend/app/db/models.py`, plus the worker that schedules th
    validated against the `#111b2e` panel. Magnitude heatmaps use one hue each (`SEQUENTIAL_BLUE`,
    `SEQUENTIAL_ORANGE`, dark to light on the dark panel) and signed values use `DIVERGING`
    (red, gray `#383838` at zero, blue). Same no-comments rule as the backend.
-7. **`web/`** — the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots the
-   pipeline no longer produces (its sync script was deleted with object storage), so it's stale
-   and every chart worth keeping has been ported (not its MASI candlestick, which needs index OHLC
-   the bulletins don't have, nor the ticker tape and sector badges); it gets deleted in the final
-   cleanup. It has its own `requirements.txt`/virtualenv,
-   entirely separate from `backend/pyproject.toml`/`backend/.venv` — never install its
-   dependencies into the backend venv or vice versa.
 
 `backend/app/constants.py` is the single source of truth for domain data everything else depends on:
 the paths `ROOT_PATH`/`RAW_PATH`/`REPORTS_DIR`, official asset name/ISIN/ticker change history

@@ -20,7 +20,6 @@ data/
 
 # Not needed in the image
 backend/tests/
-web/
 frontend/
 
 # Test/lint artifacts
@@ -44,9 +43,3 @@ skills-lock.json
 
 # Worktrees
 .worktrees/
-
-# Web (reflex app)
-web/.states
-web/*.db
-web/.web
-web/reflex.lock/

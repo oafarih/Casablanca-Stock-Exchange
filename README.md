@@ -1,8 +1,8 @@
 # Casablanca Stock Exchange — data toolkit
 
-Python backend that collects and normalizes market data for **Bourse de Casablanca** (Casablanca Stock Exchange): official daily PDF bulletins from the exchange's site, extracted into PostgreSQL along with scraped boursenews.ma news articles and a derived, normalized market table.
+Data platform for **Bourse de Casablanca** (Casablanca Stock Exchange): a worker downloads the official daily PDF bulletins from the exchange's site, extracts them into PostgreSQL along with scraped boursenews.ma news articles, and builds a normalized market table; a FastAPI backend serves the data and a React frontend shows it.
 
-> **Restructure in progress.** The project is moving to a frontend → backend → database design (React frontend, FastAPI backend with an ingestion worker, PostgreSQL). Done so far: the code moved into `backend/`, every pipeline script reads and writes PostgreSQL, raw bulletin PDFs live in a local folder, a small scheduler worker runs the pipeline (object storage and Dagster are gone), and a FastAPI read API feeds a React frontend with the market overview, the asset list, a page per asset, the sectors, the indices and the news, which together cover every chart of the old dashboard. Next: the fundamentals pipeline with its labeling page.
+> **Design:** React frontend → FastAPI backend (read API plus the ingestion worker) → PostgreSQL, with raw bulletin PDFs in a local folder, all run locally with docker compose. **Planned:** fundamentals from financial-statement PDFs, in a separate feature branch.
 
 ---
 
@@ -52,8 +52,7 @@ The codebase encodes the exchange's naming conventions (listed companies, MASI f
 │   ├── Dockerfile          # image for the worker and the API (build context is the repo root)
 │   └── pyproject.toml      # backend dependencies and project metadata, managed with uv
 ├── frontend/           # React + TypeScript + Vite app, see "Frontend"
-├── web/                # old Reflex dashboard, stale, to be deleted at the end of the restructure
-├── .github/workflows/  # CI: backend lint + tests on push/PR to main and restructure
+├── .github/workflows/  # CI: backend lint + tests and frontend lint, tests and build
 ├── .env                # local secrets/config, gitignored — see .env.example
 ├── .env.example        # template for .env, committed
 ├── docker-compose.yml  # Postgres, the worker, the API and the frontend
@@ -151,7 +150,7 @@ PostgreSQL holds every table the pipeline produces.
 
 | Table | Written by |
 |---|---|
-| `assets` | nothing yet: the symbol manifest that replaced the old `info.csv`, loaded once during the restructure |
+| `assets` | nothing yet: the symbol manifest that replaced the old `info.csv`, loaded once by one-time scripts (since deleted) |
 | `bulletin_prices`, `bulletin_transactions`, `bulletin_index`, `ingested_reports` | `extract_reports.py` |
 | `market_daily`, `market_orders`, `corporate_actions` | `process_market.py` (replaced every run) |
 | `news_articles`, `ingested_articles` | `scrape_boursenews.py` |
@@ -500,45 +499,6 @@ page's `drupalSettings` script tag (a plain GET, no browser).
 Runs monthly from the worker. The daily job depends on this table to know which dates to skip,
 so a fresh install with no `holidays` rows yet just means it never skips a weekday until this
 script has run once.
-
----
-
-## Web dashboard (old)
-
-`web/` is the old [Reflex](https://reflex.dev) dashboard. It reads DuckDB snapshots that the
-pipeline stopped producing during the restructure, so its data no longer updates, and its sync
-script was removed along with object storage. All of its pages and charts have been ported to
-`frontend/` and `backend/app/services/`, except the MASI candlestick (the bulletins only give
-the index's close), the ticker tape and the sector badges; it stays until the final cleanup,
-and will then be deleted. It has its own `requirements.txt` and virtual environment: don't install its
-dependencies into `backend/.venv`.
-
-### App structure
-
-- `web/app/app.py` — the `rx.App` instance and page functions. Currently one page, `index()` at
-  `/`: MASI/market-cap/daily-volume stat cards plus the MASI candlestick, market-cap evolution,
-  and daily-volume charts.
-- `web/app/analytics/` — plain-pandas functions (no Reflex/Plotly import) that take a warehouse
-  DataFrame and return chart- or stat-ready data: `overview.py` (breadth, top movers, dominance,
-  market-cap/volume snapshots), `market.py` (volume/market-cap/breadth/turnover/concentration
-  time series, sector weight/rotation/returns pivots), `asset.py` (per-asset correlation), and
-  `indices.py` (broad-market-index snapshots and OHLC series). Kept free of any UI dependency so
-  they're independently testable and reusable from a notebook.
-- `web/app/components/` — the Reflex+Plotly layer: `chart_theme.py`'s `themed()` applies the
-  shared dark theme (ink background, brass/jade/rust accents) to every `go.Figure`;
-  `market_charts.py`, `asset_charts.py`, `overview_charts.py` build the actual chart components;
-  `stat_card.py`, `ticker.py`, `sector_pill.py` are smaller UI primitives.
-- `web/app/styles.py` — the color/font tokens (`INK`, `IVORY`, `BRASS`, `JADE`, `RUST`, etc.)
-  shared by both `components/chart_theme.py` and the page layout in `app.py`.
-
-Not every analytics/component module is wired into a page yet — `asset.py`, `indices.py`,
-`asset_charts.py`, `overview_charts.py`, `ticker.py`, and `sector_pill.py` exist but only
-`overview.py` and `market_charts.py` are currently used, from `app.py`'s single overview page.
-
-`rxconfig.py` enables Reflex's `SitemapPlugin`, `TailwindV4Plugin`, and `RadixThemesPlugin` (dark
-appearance, no background — the app supplies its own via `styles.py`). Reflex's own build output
-(`web/.web/`, `web/.states/`, `web/*.db`, `web/reflex.lock/`) is gitignored/dockerignored, the same
-pattern as the root project's `data/`/`logs/`.
 
 ---
 

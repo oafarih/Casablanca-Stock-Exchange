@@ -36,9 +36,3 @@ skills-lock.json
 
 # Worktrees
 .worktrees/
-
-# Web (reflex app)
-web/.states
-web/*.db
-web/.web
-web/reflex.lock/
