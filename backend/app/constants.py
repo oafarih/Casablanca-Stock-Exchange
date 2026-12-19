@@ -224,3 +224,9 @@ TABLE_TITLES_DAILY = {
     ],
     "INDEX": ["indices", "iinnddiicceess"],
 }
+STATEMENT_TYPES = (
+    "income_statement",
+    "balance_sheet_assets",
+    "balance_sheet_liabilities",
+    "cash_flow_statement",
+)
