@@ -1,0 +1,32 @@
+services:
+  worker:
+    command:
+      - watchfiles
+      - --filter
+      - python
+      - --target-type
+      - command
+      - sh -c 'alembic upgrade head && exec python -m app.worker'
+      - app
+      - migrations
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ./backend/app:/app/backend/app
+      - ./backend/migrations:/app/backend/migrations
+
+  api:
+    command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "app"]
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ./backend/app:/app/backend/app
+
+  frontend:
+    build:
+      target: dev
+    environment:
+      API_URL: http://api:8000
+      VITE_USE_POLLING: "true"
+    volumes:
+      - ./frontend/src:/app/src
